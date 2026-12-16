@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { COURSES } from './courses.js';
-import { buildScenery } from './scenery.js';
+import { buildScenery, buildCliffs } from './scenery.js';
 
 const $ = (id) => document.getElementById(id);
 const STEP = 0.55;      // 登れる段差（半ブロック=0.5まで）
@@ -30,14 +30,6 @@ scene.add(sun);
 
 // ---------- 読み込み ----------
 const models = {};
-const BODY_GEO = new THREE.BoxGeometry(0.98, 1, 0.98, 1, 3, 1);
-{ // 下ほど暗くして、水ぎわに向かって落ち着いた色にする
-  const p = BODY_GEO.attributes.position, c = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) { const k = 0.62 + 0.38 * (p.getY(i) + 0.5); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = k; }
-  BODY_GEO.setAttribute('color', new THREE.BufferAttribute(c, 3));
-}
-const bodyMats = {};
-const bodyMat = (t) => bodyMats[t] || (bodyMats[t] = new THREE.MeshLambertMaterial({ color: 0xc9805a, vertexColors: true }));
 const matCache = new Map();
 function toLambert(m) {
   if (!matCache.has(m)) matCache.set(m, new THREE.MeshLambertMaterial({ map: m.map, side: THREE.DoubleSide }));
@@ -124,6 +116,7 @@ function disposeCourse() {
   scene.remove(C.group);
   if (C.scenery) C.scenery.dispose();
   C.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
+  if (C.cliffs) C.cliffs.userData.dispose();
   C = null;
 }
 
@@ -143,7 +136,7 @@ function buildCourse(def) {
     time: 0, things: [], bridges: [], lifts: [], enemies: [], lock: null, button: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
-  const buckets = {}, bodies = [];
+  const buckets = {};
   const place = (name, x, y, z, ry = 0, s = 1) => {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(s, s, s));
@@ -154,11 +147,9 @@ function buildCourse(def) {
     const h = cells[z * W + x].h;
     if (h === -Infinity || isBridge.has(x + ',' + z)) continue;
     const n = Math.round(h * 2);
-    const lowest = Math.min(topOf(x + 1, z), topOf(x - 1, z), topOf(x, z + 1), topOf(x, z - 1));
     // 最上段だけ本物のブロック、その下の土台は色つきの箱1個にして三角形を減らす
     const y0 = n % 2 ? (n - 1) / 2 : n / 2 - 1;
     if (n % 2) place(th.low, x, y0, z, 0); else place(th.block, x, y0, z, 0);
-    if (y0 > 0 && lowest < y0 + 0.5) bodies.push([x, y0, z]);
   }
   const rnd = (x, z) => { const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return v - Math.floor(v); };
   for (const d of def.decor) {
@@ -166,12 +157,8 @@ function buildCourse(def) {
     place(name, d.x, topOf(d.x, d.z), d.z, rnd(d.x, d.z) * Math.PI * 2, d.t === 'tree' || d.t === 'pine' ? 1 : 1.3);
     if (BLOCKING.has(d.t)) cellAt(d.x, d.z).blocked = true;
   }
-  if (bodies.length) {
-    const im = new THREE.InstancedMesh(BODY_GEO, bodyMat(def.theme), bodies.length);
-    const m = new THREE.Matrix4();
-    bodies.forEach(([x, y0, z], i) => { m.compose(new THREE.Vector3(x, y0 / 2, z), new THREE.Quaternion(), new THREE.Vector3(1, y0 + 0.02, 1)); im.setMatrixAt(i, m); });
-    im.frustumCulled = false; group.add(im);
-  }
+  const cliffs = buildCliffs(def, def.theme, (x, z) => isBridge.has(x + ',' + z));
+  group.add(cliffs); st.cliffs = cliffs;
   for (const [name, mats] of Object.entries(buckets)) {
     models[name].traverse((o) => {
       if (!o.isMesh) return;
@@ -220,7 +207,7 @@ function buildCourse(def) {
   }
   st.center = new THREE.Vector3((W - 1) / 2, 1, (H - 1) / 2);
   st.size = Math.max(W, H);
-  st.scenery = buildScenery(scene, def.theme, st.center, st.size, models, +def.id.slice(1) || 1);
+  st.scenery = buildScenery(scene, def.theme, W, H, +def.id.slice(1) || 1);
   C = st;
   group.add(hero, blob, ghost, splash);
   return st;
