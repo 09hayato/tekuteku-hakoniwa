@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216j';
+const VERSION = '20261216k';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -607,7 +607,7 @@ function update(dt) {
   // すべり台の坂：下へ流される（歩いてものぼれない）
   if (!hurting) {
     const sc = C.cellAt(Math.round(P.x), Math.round(P.z));
-    if (sc && sc.slope && sc.slope.slide && P.y <= sample(P.x, P.z, P.y) + 0.12) {
+    if (sc && sc.slope && sc.slope.slide && P.y <= groundAt(P.x, P.z, P.y).g + 0.12) { // 足もと（体の四すみでいちばん高い床）にいる時
       const nx = P.x - sc.slope.dx * SLIDE_SPEED * dt, nz = P.z - sc.slope.dz * SLIDE_SPEED * dt;
       if (canStand(nx, nz, P.y)) { P.x = nx; P.z = nz; } P.sliding = 0.25;
     }
