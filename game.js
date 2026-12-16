@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216f';
+const VERSION = '20261216g';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -16,13 +16,24 @@ const SPEED = 2.3;
 const MODELS = ['block-grass', 'block-grass-low', 'block-snow', 'block-snow-low', 'tree', 'tree-pine', 'tree-snow',
   'tree-pine-snow', 'rocks', 'flowers', 'grass', 'sign', 'crate', 'jewel', 'key', 'lock', 'flag', 'star',
   'button-round', 'block-moving', 'spike-block', 'platform-fortified', 'stones', 'plant', 'mushrooms', 'hedge',
-  'fence-low-straight', 'barrel', 'flowers-tall', 'conveyor-belt', 'saw'];
+  'fence-low-straight', 'barrel', 'flowers-tall', 'conveyor-belt', 'saw', 'pipe', 'block-moving-blue'];
 const GROUP_COLOR = { a: 0xff6b6b, b: 0x5aa0ff, c: 0xffd23f };
 const GROUP_NAME = { a: '赤', b: '青', c: '黄' };
 function tint(o, g) { // 色グループの色にそめる（マテリアルは複製）
   o.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.set(GROUP_COLOR[g]).lerp(new THREE.Color(0xffffff), 0.25); } });
   return o;
 }
+const pillarGeo = new THREE.BoxGeometry(0.96, 1, 0.96).translate(0, 0.5, 0);
+const pillarMat = new THREE.MeshLambertMaterial({ color: 0x6f7a8c });
+const plateGeo = new THREE.BoxGeometry(0.66, 0.04, 0.66);
+const plateRingGeo = new THREE.RingGeometry(0.14, 0.22, 20).rotateX(-Math.PI / 2);
+const plateMat = { a: new THREE.MeshLambertMaterial({ color: GROUP_COLOR.a }), b: new THREE.MeshLambertMaterial({ color: GROUP_COLOR.b }),
+  c: new THREE.MeshLambertMaterial({ color: GROUP_COLOR.c }), dark: new THREE.MeshBasicMaterial({ color: 0xffffff }) };
+const warpHoleGeo = new THREE.CircleGeometry(0.36, 20).rotateX(-Math.PI / 2);
+const warpHoleMat = new THREE.MeshBasicMaterial({ color: 0x1b1430 });
+const warpLidGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.06, 20);
+const warpSwirlGeo = new THREE.RingGeometry(0.12, 0.3, 20, 1, 0, Math.PI * 1.4).rotateX(-Math.PI / 2);
+const warpSwirlMat = new THREE.MeshBasicMaterial({ color: 0xbfa6ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
 const DIRS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const CONV_YAW = 0, CONV_SPEED = 1.5;
 const BLOCKING = new Set(['tree', 'pine', 'rocks', 'crate']);
@@ -185,7 +196,7 @@ function buildCourse(def) {
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
-    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
+    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
   const buckets = {};
@@ -195,7 +206,7 @@ function buildCourse(def) {
     (buckets[name] = buckets[name] || []).push(m);
   };
   const altSet = new Set(def.alt || []);
-  const isBridge = new Set(def.items.filter((i) => i.t === 'r' || i.t === 'R').map((i) => i.x + ',' + i.z));
+  const isBridge = new Set(def.items.filter((i) => i.t === 'r' || i.t === 'R' || i.t === 'P').map((i) => i.x + ',' + i.z)); // 橋・昇降柱は固定ブロックを置かない
   for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
     const h = cells[z * W + x].h;
     if (h === -Infinity || isBridge.has(x + ',' + z)) continue;
@@ -258,6 +269,24 @@ function buildCourse(def) {
       if (it.g || inv) tint(o, it.g || 'a');
       o.scale.set(1, inv ? 1 : 0.01, 1); o.visible = inv;
       st.bridges.push({ o, x: it.x, z: it.z, y: c.h, t: inv ? 1 : 0, cell: c, g: it.g || 'a', inv });
+    } else if (it.t === 'P') { // 昇降柱：スイッチ ON で up 段ぶん上がる（inv=ON で下がる）
+      const c = cellAt(it.x, it.z), inv = !!it.inv, up = (it.up || 2) * 0.5, base = c.h;
+      const o = new THREE.Group(); group.add(o);
+      const top = add('block-moving-blue', 1); o.add(top);
+      const plate = new THREE.Mesh(plateGeo, plateMat[it.g || 'a']); plate.position.y = 0.5; top.add(plate); // 上面に色の板
+      if (inv) { const ring = new THREE.Mesh(plateRingGeo, plateMat.dark); ring.position.y = 0.52; top.add(ring); } // ON で下がる柱は白い輪じるし
+      const col = new THREE.Mesh(pillarGeo, pillarMat); o.add(col);
+      o.position.set(it.x, 0, it.z);
+      c.h = base + (inv ? up : 0); c.moving = true;
+      st.pillars.push({ top, col, cell: c, base, up, inv, g: it.g || 'a', t: inv ? 1 : 0 });
+    } else if (it.t === 'W') { // ワープ土管：同じ id の土管へ移動。g があればその色が ON の時だけ通れる
+      const c = cellAt(it.x, it.z); c.moving = true; // 土管の上は復帰先にしない
+      const o = add('pipe', 1); o.position.set(it.x, c.h - 0.5, it.z); if (it.g) tint(o, it.g);
+      const hole = new THREE.Mesh(warpHoleGeo, warpHoleMat); hole.position.set(it.x, c.h + 0.03, it.z); group.add(hole);
+      const lid = new THREE.Mesh(warpLidGeo, new THREE.MeshLambertMaterial({ color: it.g ? GROUP_COLOR[it.g] : 0x8a8a8a }));
+      lid.position.set(it.x, c.h + 0.08, it.z); group.add(lid);
+      const swirl = new THREE.Mesh(warpSwirlGeo, warpSwirlMat); swirl.position.set(it.x, c.h + 0.05, it.z); group.add(swirl);
+      st.warps.push({ id: it.id, g: it.g || null, x: it.x, z: it.z, y: c.h, lid, swirl, on: true });
     }
   }
   for (const l of def.lifts) {
@@ -311,7 +340,7 @@ const canStand = (x, z, y) => COR.every(([dx, dz]) => sample(x + dx, z + dz) <= 
 
 function respawn(toStart = false) {
   const s = (!toStart && P.safe) ? P.safe : C.start;
-  P.x = s.x; P.z = s.z; P.y = s.y; P.vy = 0; P.lift = null; P.inv = 1.5; P.hurt = 0; P.drown = 0; splash.visible = false;
+  P.x = s.x; P.z = s.z; P.y = s.y; P.vy = 0; P.lift = null; P.warp = null; P.warpLock = null; P.inv = 1.5; P.hurt = 0; P.drown = 0; splash.visible = false;
 }
 
 // ---------- 入力 ----------
@@ -457,6 +486,13 @@ function update(dt) {
   }
   if (P.lift) { P.x += P.lift.dx; P.z += P.lift.dz; }
 
+  // ワープ中：ちぢんで消えて、出口の土管から出てくる
+  if (P.warp) {
+    const w = P.warp; w.t += dt; P.walk = 0;
+    if (w.t >= 0.35 && !w.done) { w.done = true; P.x = w.to.x; P.z = w.to.z; P.y = w.to.y; P.vy = 0; P.lift = null; P.warpLock = w.to; }
+    if (w.t >= 0.7) P.warp = null;
+    return;
+  }
   // 湖に落ちた間は、しぶきの演出だけ進めて、おわったら復帰
   if (P.drown > 0) {
     P.drown -= dt; splashT += dt;
@@ -509,7 +545,7 @@ function update(dt) {
     if (P.y <= g) { P.y = g; P.vy = 0; P.grounded = true; } else P.grounded = false;
   } else { P.y = g; P.vy = 0; P.grounded = true; }
   // 安全な足場（段差のない静止した地面で、トゲから離れている）を覚えておく。落ちた時の復帰先
-  if (P.grounded && !P.lift && g !== -Infinity && COR.every(([dx, dz]) => sample(P.x + dx, P.z + dz) === g)
+  if (P.grounded && !P.lift && g !== -Infinity && !(C.cellAt(Math.round(P.x), Math.round(P.z)) || {}).moving && COR.every(([dx, dz]) => sample(P.x + dx, P.z + dz) === g)
       && C.enemies.every((e) => Math.hypot(P.x - e.x, P.z - e.z) > 2.2)) {
     P.safeT += dt;
     if (P.safeT > 0.4) P.safe = { x: P.x, y: g, z: P.z };
@@ -558,6 +594,21 @@ function update(dt) {
     gt.t += Math.sign(want - gt.t) * Math.min(Math.abs(want - gt.t), dt * 4);
     gt.o.position.y = gt.y - (1 - gt.t); gt.o.visible = gt.t > 0.02;
   }
+  for (const pl of C.pillars) {
+    const want = (!!C.groups[pl.g]) !== pl.inv ? 1 : 0;
+    if (pl.t !== want) pl.t += Math.sign(want - pl.t) * Math.min(Math.abs(want - pl.t), dt * 2.2 / pl.up);
+    const h = pl.base + pl.up * pl.t; pl.cell.h = h;
+    pl.top.position.y = h - 0.5; pl.col.position.y = -1; pl.col.scale.y = Math.max(0.01, h - 0.5 + 1);
+  }
+  for (const w of C.warps) {
+    w.on = !w.g || !!C.groups[w.g];
+    w.lid.visible = !w.on; w.swirl.visible = w.on; w.swirl.rotation.y -= dt * 4;
+    if (P.warpLock === w && Math.hypot(P.x - w.x, P.z - w.z) > 0.6) P.warpLock = null;
+    if (w.on && !P.warp && P.warpLock !== w && P.hurt <= 0 && Math.hypot(P.x - w.x, P.z - w.z) < 0.3 && Math.abs(P.y - w.y) < 0.1) {
+      const to = C.warps.find((o) => o !== w && o.id === w.id);
+      if (to) { P.warp = { to, t: 0 }; beep(300, 0.35, 'sine', 0.1, 900); }
+    }
+  }
   if (C.goal) {
     const G = C.goal; G.star.rotation.y += dt * 3; G.star.position.y = G.y + 1.6 + Math.sin(C.time * 3) * 0.08;
     if (!C.done && Math.hypot(P.x - G.x, P.z - G.z) < 0.6 && Math.abs(P.y - G.y) < 0.8) clearCourse();
@@ -588,6 +639,8 @@ function render(dt) {
   if (C) {
     cam.yaw += (cam.tyaw - cam.yaw) * Math.min(1, dt * 8);
     hero.position.set(P.x, P.y, P.z); hero.rotation.y = P.face;
+    const ws = P.warp ? Math.max(0.02, Math.abs(P.warp.t - 0.35) / 0.35) : 1; // ワープでちぢむ
+    hero.scale.setScalar(ws); ghost.scale.setScalar(ws); if (P.warp) hero.rotation.y += P.warp.t * 20;
     const inner = hero.userData.inner, f = inner.userData.feet;
     const hurting = P.hurt > 0, t = P.hurtT;
     // ダメージの演技：のけぞり＋ぴょんと弾かれ＋赤く点滅＋星。そのあと無敵のあいだはチカチカ

@@ -10,9 +10,9 @@ for (const c of COURSES) {
   const lvl = (x, z) => (x < 0 || z < 0 || x >= W || z >= H || c.map[z][x] === '.') ? null : parseInt(c.map[z][x], 36);
   const at = (t) => c.items.filter((i) => i.t === t);
   const blocked = new Set(c.decor.filter((d) => BLOCK.has(d.t)).map((d) => d.x + ',' + d.z));
-  const groups = [...new Set(c.items.filter((i) => 'BrRxX'.includes(i.t)).map((i) => i.g || 'a'))];
+  const groups = [...new Set(c.items.filter((i) => 'BrRxXP'.includes(i.t) || (i.t === 'W' && i.g)).map((i) => i.g || 'a'))];
   const bit = (g) => 1 << groups.indexOf(g);
-  const cellItem = new Map(); for (const i of c.items) if ('BrRxXLK'.includes(i.t)) cellItem.set(i.x + ',' + i.z, i);
+  const cellItem = new Map(); for (const i of c.items) if ('BrRxXLKPW'.includes(i.t)) cellItem.set(i.x + ',' + i.z, i);
   const lock = at('L')[0];
   const liftLv = new Map(), links = [];
   for (const l of c.lifts) {
@@ -30,6 +30,7 @@ for (const c of COURSES) {
       if (it.t === 'L' && !st.d) return [];
       if (it.t === 'r' && !on) return []; if (it.t === 'R' && on) return [];
       if (it.t === 'x' && !on) return []; if (it.t === 'X' && on) return [];
+      if (it.t === 'P') return [lvl(x, z) + (on !== !!it.inv ? (it.up || 2) : 0)];
     }
     const l = lvl(x, z); return l === null ? [] : [l];
   };
@@ -41,19 +42,28 @@ for (const c of COURSES) {
     return { m, k, d };
   };
   const key = (x, z, l, st) => `${x},${z},${l},${st.m},${st.k},${st.d}`;
+  // 1歩で行ける状態の一覧: [x, z, 高さ, 状態, スイッチを踏んだか]
+  const moves = (x, z, l, st) => {
+    const out = [];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz;
+      for (const nl of levelsOf(nx, nz, st)) if (nl - l <= 1) {
+        const ns = enter(nx, nz, st); const it = cellItem.get(nx + ',' + nz);
+        if (it && it.t === 'W' && (!it.g || (ns.m & bit(it.g)))) { // ワープ土管：相手の土管へ
+          const to = c.items.find((o) => o.t === 'W' && o.id === it.id && o !== it);
+          out.push([to.x, to.z, lvl(to.x, to.z), ns, 0]);
+        } else out.push([nx, nz, nl, ns, it && it.t === 'B' ? 1 : 0]);
+      }
+    }
+    for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); out.push([bx, bz, bl, st, 0]); }
+    return out;
+  };
   const flood = (start) => { // 返り値: Map(状態キー -> {距離, スイッチ回数})
     const seen = new Map([[key(...start), { n: 0, sw: 0 }]]); const q = [start]; let qi = 0;
     while (qi < q.length) {
       const [x, z, l, st] = q[qi++]; const cur = seen.get(key(x, z, l, st));
       const push = (nx, nz, nl, ns, sw) => { const k = key(nx, nz, nl, ns); if (!seen.has(k)) { seen.set(k, { n: cur.n + 1, sw: cur.sw + sw, prev: key(x, z, l, st) }); q.push([nx, nz, nl, ns]); } };
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = x + dx, nz = z + dz;
-        for (const nl of levelsOf(nx, nz, st)) if (nl - l <= 1) {
-          const ns = enter(nx, nz, st); const it = cellItem.get(nx + ',' + nz);
-          push(nx, nz, nl, ns, it && it.t === 'B' ? 1 : 0);
-        }
-      }
-      for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); push(bx, bz, bl, st, 0); }
+      for (const [nx, nz, nl, ns, sw] of moves(x, z, l, st)) push(nx, nz, nl, ns, sw);
     }
     return seen;
   };
@@ -75,9 +85,7 @@ for (const c of COURSES) {
   const rev = new Map(); // 状態 -> 前の状態たち
   for (const k of all.keys()) {
     const [x, z, l, m, kk, d] = k.split(',').map(Number); const st = { m, k: kk, d };
-    const nexts = [];
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const nl of levelsOf(x + dx, z + dz, st)) if (nl - l <= 1) nexts.push(key(x + dx, z + dz, nl, enter(x + dx, z + dz, st)));
-    for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); nexts.push(key(bx, bz, bl, st)); }
+    const nexts = moves(x, z, l, st).map(([nx, nz, nl, ns]) => key(nx, nz, nl, ns));
     for (const n of nexts) { if (!rev.has(n)) rev.set(n, []); rev.get(n).push(k); }
   }
   const good = new Set(goalKeys); const q = [...goalKeys];
