@@ -10,7 +10,10 @@ const R = 0.25;         // キャラの半径
 const SPEED = 2.3;
 const MODELS = ['block-grass', 'block-grass-low', 'block-snow', 'block-snow-low', 'tree', 'tree-pine', 'tree-snow',
   'tree-pine-snow', 'rocks', 'flowers', 'grass', 'sign', 'crate', 'jewel', 'key', 'lock', 'flag', 'star',
-  'button-round', 'block-moving', 'spike-block', 'platform-fortified'];
+  'button-round', 'block-moving', 'spike-block', 'platform-fortified', 'stones', 'plant', 'mushrooms', 'hedge',
+  'fence-low-straight', 'barrel', 'flowers-tall', 'conveyor-belt', 'saw'];
+const DIRS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
+const CONV_YAW = 0, CONV_SPEED = 1.5;
 const BLOCKING = new Set(['tree', 'pine', 'rocks', 'crate']);
 const THEME = {
   grass: { block: 'block-grass', low: 'block-grass-low', tree: 'tree', pine: 'tree-pine' },
@@ -133,7 +136,7 @@ function buildCourse(def) {
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
-    time: 0, things: [], bridges: [], lifts: [], enemies: [], lock: null, button: null, goal: null, start: null };
+    time: 0, conv: new Map(), things: [], bridges: [], lifts: [], enemies: [], lock: null, button: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
   const buckets = {};
@@ -189,6 +192,10 @@ function buildCourse(def) {
     } else if (it.t === 'B') {
       const o = add('button-round', 1.4); o.position.set(it.x, y, it.z);
       st.button = { o, x: it.x, z: it.z, y, on: false };
+    } else if (it.t === 'V') { // ベルトコンベア：のっているとゆっくり流される
+      const o = add('conveyor-belt', 1); o.position.set(it.x, y - 0.3, it.z);
+      const [dx, dz] = DIRS[it.d]; o.rotation.y = Math.atan2(-dz, dx) + CONV_YAW;
+      st.conv.set(it.x + ',' + it.z, { dx, dz, y });
     } else if (it.t === 'r') {
       const c = cellAt(it.x, it.z); c.hidden = true;
       const o = add('platform-fortified', 1.0); o.position.set(it.x, c.h - 0.21, it.z); o.scale.set(1, 0.01, 1); o.visible = false;
@@ -201,13 +208,17 @@ function buildCourse(def) {
       x: l.a[0], z: l.a[1], dx: 0, dz: 0, o2: null });
   }
   for (const e of def.enemies) {
-    const o = add('spike-block', 1);
-    st.enemies.push({ o, a: e.a, b: e.b, y: e.level * 0.5, speed: e.speed, p: 0, dir: 1, x: e.a[0], z: e.a[1],
+    let o, disc = null;
+    if (e.type === 'saw') { // 丸ノコ：進行方向にそって立てて回す
+      o = new THREE.Group(); disc = models.saw.clone(true); disc.scale.setScalar(1.5); disc.position.y = 0.6; o.add(disc); group.add(o);
+      o.rotation.y = Math.atan2(-(e.b[1] - e.a[1]), e.b[0] - e.a[0]);
+    } else o = add('spike-block', 1);
+    st.enemies.push({ o, disc, a: e.a, b: e.b, y: e.level * 0.5, speed: e.speed, p: 0, dir: 1, x: e.a[0], z: e.a[1],
       len: Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) });
   }
   st.center = new THREE.Vector3((W - 1) / 2, 1, (H - 1) / 2);
   st.size = Math.max(W, H);
-  st.scenery = buildScenery(scene, def.theme, W, H, +def.id.slice(1) || 1);
+  st.scenery = buildScenery(scene, def.theme, W, H, +def.id.slice(1) || 1, models);
   C = st;
   group.add(hero, blob, ghost, splash);
   return st;
@@ -330,7 +341,7 @@ function startCourse(i) {
   P.face = cam.tyaw + Math.PI;
   cam.zoom = 1.0;
   hudUpdate();
-  hint(def.id === 'c1' ? 'ジャンプはできない。段差は半ブロックまで。高い階段をのぼって、てっぺんの旗をめざそう' : 'エレベーターとリフトで山頂へ。カギ・ボタン・トゲに注意');
+  hint(def.hint ? def.hint : def.id === 'c1' ? 'ジャンプはできない。段差は半ブロックまで。高い階段をのぼって、てっぺんの旗をめざそう' : 'エレベーターとリフトで山頂へ。カギ・ボタン・トゲに注意');
   mode = 'play'; show(null);
 }
 function unlocked(i) { return i === 0 || !!save[COURSES[i - 1].id]; }
@@ -383,7 +394,7 @@ function update(dt) {
     if (e.p > e.len) { e.p = e.len; e.dir = -1; } else if (e.p < 0) { e.p = 0; e.dir = 1; }
     const k = e.len ? e.p / e.len : 0;
     e.x = e.a[0] + (e.b[0] - e.a[0]) * k; e.z = e.a[1] + (e.b[1] - e.a[1]) * k;
-    e.o.position.set(e.x, e.y, e.z); e.o.rotation.y += dt * 2;
+    e.o.position.set(e.x, e.y, e.z); if (e.disc) e.disc.rotation.z += dt * 9; else e.o.rotation.y += dt * 2;
     if (P.inv <= 0 && Math.hypot(P.x - e.x, P.z - e.z) < 0.6 && Math.abs(P.y - e.y) < 0.8) { hit(e); }
   }
   if (P.lift) { P.x += P.lift.dx; P.z += P.lift.dz; }
@@ -421,6 +432,15 @@ function update(dt) {
       P.walk += dt * 11;
     }
   } else P.walk = 0;
+
+  // ベルトコンベア
+  if (!hurting && C.conv.size) {
+    const cv = C.conv.get(Math.round(P.x) + ',' + Math.round(P.z));
+    if (cv && Math.abs(P.y - cv.y) < 0.06) {
+      const nx = P.x + cv.dx * CONV_SPEED * dt, nz = P.z + cv.dz * CONV_SPEED * dt;
+      if (canStand(nx, nz, P.y)) { P.x = nx; P.z = nz; }
+    }
+  }
 
   // 重力・段差
   const { g, lift } = groundAt(P.x, P.z, P.y);

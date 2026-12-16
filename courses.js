@@ -40,6 +40,21 @@ c2.rect(13, 0, 17, 2, 22);       // 山頂の入口
 c2.set(18, 1, 22); c2.set(19, 1, 22); // ドア→エレベーター2
 c2.rect(21, 0, 24, 3, 32);       // 山頂（16m）
 
+const c3 = build(30, 28);
+c3.rect(1, 23, 5, 26, 2);          // ふもとの広場（スタート）
+c3.rect(6, 24, 13, 25, 2);         // 東への道（まん中はコンベアが逆流）
+c3.stairs(13, 23, 0, -1, 3, 8, 2); // 北への階段 3〜10段
+c3.rect(15, 19, 17, 21, 6);        // 階段わきの小部屋（ジェム）
+c3.rect(10, 10, 17, 15, 11);       // 第1高台
+c3.stairs(9, 13, -1, 0, 10, 7, 2, -1); // 西へくだる階段（10→4段）
+c3.rect(1, 12, 3, 16, 4);          // 西の庭（ボタン・ジェム）
+c3.rect(13, 7, 13, 9, 11);         // 北へのコンベア通路
+c3.rect(9, 1, 18, 5, 21);          // 第2高台（10m）
+c3.set(19, 3, 21); c3.set(20, 3, 21); c3.set(21, 3, 21); // 橋
+c3.rect(22, 1, 24, 5, 22);         // 東の塔
+c3.set(25, 3, 22); c3.set(26, 3, 22); // ドア→エレベーター2
+c3.rect(28, 1, 29, 5, 34);         // 山頂（17m）
+
 export const COURSES = [
   {
     id: 'c1', name: 'ひだまり高原', theme: 'grass', sky: ['#bfe6ff', '#f4fbff'],
@@ -91,6 +106,37 @@ export const COURSES = [
     enemies: [
       { type: 'spike', a: [14, 20], b: [18, 20], level: 12, speed: 1.8 },
       { type: 'spike', a: [13, 7], b: [19, 7], level: 21, speed: 1.8 },
+    ],
+  },
+  {
+    id: 'c3', name: 'ゆうやけ工房', theme: 'grass', sky: ['#ffb27e', '#ffe6c4'],
+    hint: 'ベルトコンベアは逆流する。ノコギリの動きをよく見て、てっぺんをめざそう',
+    map: c3.map(),
+    items: [
+      { t: 'S', x: 2, z: 25 }, { t: 'G', x: 29, z: 3 },
+      { t: 'c', x: 17, z: 20 }, { t: 'c', x: 1, z: 14 }, { t: 'c', x: 29, z: 1 },
+      { t: 'K', x: 17, z: 1 }, { t: 'L', x: 25, z: 3 },
+      { t: 'B', x: 1, z: 12 }, { t: 'r', x: 19, z: 3 }, { t: 'r', x: 20, z: 3 }, { t: 'r', x: 21, z: 3 },
+      { t: 'V', x: 9, z: 24, d: 'W' }, { t: 'V', x: 10, z: 24, d: 'W' }, { t: 'V', x: 11, z: 24, d: 'W' },
+      { t: 'V', x: 9, z: 25, d: 'W' }, { t: 'V', x: 10, z: 25, d: 'W' }, { t: 'V', x: 11, z: 25, d: 'W' },
+      { t: 'V', x: 13, z: 9, d: 'S' }, { t: 'V', x: 13, z: 8, d: 'S' }, { t: 'V', x: 13, z: 7, d: 'S' },
+    ],
+    decor: [
+      { t: 'tree', x: 1, z: 23 }, { t: 'tree', x: 5, z: 26 }, { t: 'flowers', x: 3, z: 24 }, { t: 'sign', x: 3, z: 25 },
+      { t: 'rocks', x: 7, z: 24 }, { t: 'grass', x: 8, z: 25 }, { t: 'flowers', x: 12, z: 24 },
+      { t: 'tree', x: 17, z: 21 }, { t: 'flowers', x: 16, z: 20 },
+      { t: 'tree', x: 10, z: 10 }, { t: 'tree', x: 17, z: 10 }, { t: 'rocks', x: 17, z: 15 }, { t: 'flowers', x: 11, z: 14 }, { t: 'grass', x: 15, z: 12 },
+      { t: 'tree', x: 1, z: 16 }, { t: 'tree', x: 3, z: 16 }, { t: 'flowers', x: 2, z: 14 }, { t: 'flowers', x: 2, z: 13 }, { t: 'rocks', x: 1, z: 15 },
+      { t: 'tree', x: 9, z: 1 }, { t: 'tree', x: 18, z: 5 }, { t: 'rocks', x: 9, z: 5 }, { t: 'flowers', x: 12, z: 2 },
+      { t: 'tree', x: 22, z: 1 }, { t: 'rocks', x: 24, z: 5 }, { t: 'tree', x: 22, z: 5 }, { t: 'flowers', x: 28, z: 5 }, { t: 'grass', x: 29, z: 4 },
+    ],
+    lifts: [
+      { a: [13, 6], b: [13, 6], level: 11, level2: 21, period: 9 },
+      { a: [27, 3], b: [27, 3], level: 22, level2: 34, period: 9 },
+    ],
+    enemies: [
+      { type: 'saw', a: [10, 12], b: [17, 12], level: 11, speed: 2.0 },
+      { type: 'saw', a: [10, 3], b: [18, 3], level: 21, speed: 2.1 },
     ],
   },
 ];

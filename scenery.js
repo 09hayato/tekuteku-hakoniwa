@@ -1,7 +1,6 @@
 // 箱庭ジオラマ：コースを四角い土台の上にのせ、湖・川・山・丘・森・家を土台の中に組み込む。
 // 土台・地形は「見える面だけ」を1つのメッシュにまとめ、木や家は InstancedMesh にして軽くしている。
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 function rng(seed) { // 同じコースは毎回同じ景色になるよう固定乱数
   let a = seed >>> 0;
@@ -120,7 +119,7 @@ export function buildCliffs(def, theme, isHidden) {
 }
 
 // ---- ジオラマ本体 ----
-export function buildScenery(scene, theme, W, H, seed = 1) {
+export function buildScenery(scene, theme, W, H, seed, models) {
   const P = PAL[theme], rand = rng(seed * 977 + 13);
   const M = 7, S = Math.max(W, H) + M * 2;     // 一辺 S マスの四角い土台
   const ox = (W - S) / 2, oz = (H - S) / 2;     // 土台の左上マスのワールド座標
@@ -164,54 +163,7 @@ export function buildScenery(scene, theme, W, H, seed = 1) {
   }
   for (let i = 0; i < S; i++) for (let j = 0; j < S; j++) if (hgt[i][j] > 0 && nearWater(i, j, 1)) hgt[i][j] = Math.min(hgt[i][j], 1);
 
-  // --- 地形メッシュ（見える面だけ） ---
-  const pos = [], col = [], idx = [], tmp = new THREE.Color();
-  const topColor = (i, j, h) => {
-    const k = 0.94 + hash2(i, j, 9) * 0.12;
-    if (h === 1 && nearWater(i, j, 1)) tmp.setHex(P.sand);
-    else if (h <= 3) tmp.setHex(P.grass[Math.floor(hash2(i, j, 5) * 3) % 3]);
-    else if (h <= 9) tmp.setHex(theme === 'grass' && h <= 6 && hash2(i, j, 2) < 0.4 ? P.grass[0] : P.rock[(i + j) % 2]);
-    else tmp.setHex(P.snow);
-    return tmp.clone().multiplyScalar(k);
-  };
-  const DEEP = -4, lipC = new THREE.Color(P.lip), a = 0.5;
-  const pushQuad = (p, c0, c1) => { // p: 4点（上2点→下2点）、c0=上の色、c1=下の色
-    const s = pos.length / 3; pos.push(...p);
-    col.push(c0.r, c0.g, c0.b, c0.r, c0.g, c0.b, c1.r, c1.g, c1.b, c1.r, c1.g, c1.b);
-    idx.push(s, s + 1, s + 2, s + 1, s + 3, s + 2);
-  };
-  for (let i = 0; i < S; i++) for (let j = 0; j < S; j++) {
-    const h = hgt[i][j]; if (!h) continue;
-    const x = wx(i), z = wz(j), y = h * 0.5, c = topColor(i, j, h);
-    pushQuad([x - a, y, z - a, x + a, y, z - a, x - a, y, z + a, x + a, y, z + a], c, c); // 上面
-    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const ni = i + di, nj = j + dj, outside = ni < 0 || nj < 0 || ni >= S || nj >= S;
-      const nh = outside ? -99 : hgt[ni][nj];
-      if (nh >= h) continue;
-      const bottom = outside ? DEEP : Math.max(nh * 0.5, -0.05);
-      const earth = new THREE.Color(h > 3 ? P.rock[0] : P.earth);
-      const strip = (yt, yb, ct, cb) => {
-        const e = (yy) => di ? [x + di * a, yy, z - a, x + di * a, yy, z + a] : [x - a, yy, z + dj * a, x + a, yy, z + dj * a];
-        pushQuad([...e(yt), ...e(yb)], ct, cb);
-      };
-      const lip = Math.max(bottom, y - 0.22);
-      const lipCol = h > 9 ? new THREE.Color(P.snow) : h > 3 ? new THREE.Color(P.rock[1]) : lipC;
-      strip(y, lip, lipCol, lipCol);
-      let yt = lip; // 地層のしま模様（0.5mごとに明暗、下ほど暗い）
-      while (yt > bottom + 1e-6) {
-        const yb = Math.max(bottom, Math.ceil((yt - 0.5) * 2 - 1e-6) / 2);
-        const k = (0.78 + hash2(Math.round(yt * 2), i * 7 + j, 4) * 0.3) * (smooth(-1, 1, yb) * 0.4 + 0.6);
-        strip(yt, yb, earth.clone().multiplyScalar(k), earth.clone().multiplyScalar(k));
-        yt = yb;
-      }
-    }
-  }
-  const tg = new THREE.BufferGeometry();
-  tg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  tg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  tg.setIndex(idx); tg.computeVertexNormals();
-  const terrain = new THREE.Mesh(tg, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-  terrain.frustumCulled = false; group.add(terrain);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 
   // --- 水・土台 ---
   const wt = waterTexture(P.water[0], P.water[1], S / 4);
@@ -222,53 +174,53 @@ export function buildScenery(scene, theme, W, H, seed = 1) {
   const baseBox = new THREE.Mesh(new THREE.BoxGeometry(S - 0.04, 3.5, S - 0.04), [stM, stM, new THREE.MeshLambertMaterial({ color: 0x5a3b26 }), new THREE.MeshLambertMaterial({ color: 0x3b2718 }), stM, stM]);
   baseBox.position.set(cx, -0.5 - 1.75, cz); group.add(baseBox);
 
-  // --- 木・家・花・岩 ---
-  const part = (geo, color) => {
-    const g = geo.toNonIndexed(), n = g.attributes.position.count, c = new Float32Array(n * 3), cc = new THREE.Color(color);
-    for (let k = 0; k < n; k++) { c[k * 3] = cc.r; c[k * 3 + 1] = cc.g; c[k * 3 + 2] = cc.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.deleteAttribute('uv'); return g;
+  // --- 地形：zip の Kenney ブロックを積む（見える段だけ）。置いた物は InstancedMesh にまとめる ---
+  const buckets = {};
+  const put = (name, x, y, z, ry = 0, s = 1) => {
+    m4.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(UP, ry), new THREE.Vector3(s, s, s));
+    (buckets[name] = buckets[name] || []).push(m4.clone());
   };
-  const treeGeo = mergeGeometries([
-    part(new THREE.CylinderGeometry(0.05, 0.07, 0.3, 5).translate(0, 0.15, 0), P.trunk),
-    part(new THREE.ConeGeometry(0.34, 0.6, 6).translate(0, 0.6, 0), 0xffffff),
-    part(new THREE.ConeGeometry(0.25, 0.5, 6).translate(0, 0.95, 0), 0xffffff),
-  ]);
-  const trees = [], houses = [], flowers = [], rocks = [];
+  const topY = (i, j) => (i < 0 || j < 0 || i >= S || j >= S) ? -Infinity : hgt[i][j] * 0.5;
+  const kind = theme === 'snow' ? 'snow' : 'grass';
   for (let i = 0; i < S; i++) for (let j = 0; j < S; j++) {
-    const h = hgt[i][j]; if (!h || h > 3 || nearWater(i, j, 1)) continue;
-    const forest = hash2(Math.floor(i / 3), Math.floor(j / 3), seed) < 0.55, r = hash2(i, j, 21);
-    const x = wx(i) + (hash2(i, j, 22) - 0.5) * 0.35, z = wz(j) + (hash2(i, j, 23) - 0.5) * 0.35, y = h * 0.5;
-    if (r < (forest ? 0.5 : 0.05)) trees.push({ x, y, z, s: 0.8 + hash2(i, j, 24) * 0.7, c: Math.floor(hash2(i, j, 25) * 3) });
-    else if (theme === 'grass' && h === 1 && r > 0.82 && r < 0.9) flowers.push({ x, y: y + 0.05, z, c: Math.floor(hash2(i, j, 26) * 3) });
-    else if (r > 0.97) rocks.push({ x, y, z, s: 0.15 + hash2(i, j, 27) * 0.15 });
+    const n = hgt[i][j]; if (!n) continue;
+    const x = wx(i), z = wz(j), full = Math.floor(n / 2);
+    const nbMin = Math.min(topY(i + 1, j), topY(i - 1, j), topY(i, j + 1), topY(i, j - 1));
+    const name = (y, low) => `block-${y >= 5 ? 'snow' : kind}${low ? '-low' : ''}`; // 高いところは雪のぼうし
+    for (let k = 0; k < full; k++) if ((k === full - 1 && n % 2 === 0) || nbMin < k + 1) put(name(k), x, k, z);
+    if (n % 2) put(name(full, true), x, full, z);
+    if (i === 0 || j === 0 || i === S - 1 || j === S - 1) put(`block-${kind}`, x, -1, z); // 土台のふちは水面まで
   }
-  const spots = [];
-  for (let i = 1; i < S - 1; i++) for (let j = 1; j < S - 1; j++) if (hgt[i][j] === 1 && !nearWater(i, j, 2) && hash2(i, j, 41) < 0.12) spots.push([i, j]);
-  for (const [i, j] of spots.slice(0, 5)) houses.push({ x: wx(i), y: 0.5, z: wz(j), ry: Math.floor(hash2(i, j, 42) * 4) * Math.PI / 2, c: houses.length % 3 });
-  for (let t = trees.length - 1; t >= 0; t--) if (houses.some((h) => Math.hypot(h.x - trees[t].x, h.z - trees[t].z) < 1.1)) trees.splice(t, 1);
 
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), tc = new THREE.Color();
-  const inst = (geo, list, colorFn, mat) => {
-    if (!list.length) return;
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((o, n) => {
-      m4.compose(new THREE.Vector3(o.x, o.y, o.z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), o.ry ?? hash2(n, 1) * 6), new THREE.Vector3(o.s ?? 1, o.s ?? 1, o.s ?? 1));
-      im.setMatrixAt(n, m4); im.setColorAt(n, colorFn(o));
-    });
-    im.frustumCulled = false; group.add(im);
-  };
-  const vcMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  inst(treeGeo, trees, (o) => tc.setHex(P.leaf[o.c]).clone(), vcMat);
-  for (let k = 0; k < 3; k++) { // 屋根の色ちがいを3種類
-    const hg = mergeGeometries([
-      part(new THREE.BoxGeometry(0.8, 0.5, 0.8).translate(0, 0.25, 0), P.wall),
-      part(new THREE.ConeGeometry(0.72, 0.45, 4).rotateY(Math.PI / 4).translate(0, 0.72, 0), P.roof[k]),
-      part(new THREE.BoxGeometry(0.18, 0.3, 0.04).translate(0, 0.15, 0.4), 0x6b4a2a),
-    ]);
-    inst(hg, houses.filter((h) => h.c === k), () => tc.setHex(0xffffff).clone(), vcMat);
+  // --- かざり（木・岩・花・柵など）。すべて zip のモデル ---
+  const TREES = theme === 'snow' ? ['tree-snow', 'tree-pine-snow'] : ['tree', 'tree-pine'];
+  const SMALL = theme === 'snow' ? ['rocks', 'stones', 'plant'] : ['flowers', 'flowers-tall', 'grass', 'plant', 'mushrooms', 'rocks', 'stones'];
+  const used = new Set();
+  for (let i = 1; i < S - 1; i++) for (let j = 1; j < S - 1; j++) {
+    const h = hgt[i][j]; if (!h || h > 8 || nearWater(i, j, 1)) continue;
+    const forest = hash2(Math.floor(i / 3), Math.floor(j / 3), seed) < 0.55, r = hash2(i, j, 21);
+    const x = wx(i) + (hash2(i, j, 22) - 0.5) * 0.3, z = wz(j) + (hash2(i, j, 23) - 0.5) * 0.3, y = h * 0.5, ry = hash2(i, j, 24) * 6.28;
+    if (r < (forest ? 0.42 : 0.04)) { put(TREES[hash2(i, j, 25) < 0.45 ? 0 : 1], x, y, z, ry, 1.0 + hash2(i, j, 26) * 0.5); used.add(i + ',' + j); }
+    else if (r > 0.80 && r < 0.9) put(SMALL[Math.floor(hash2(i, j, 27) * SMALL.length)], x, y, z, ry, 1.0 + hash2(i, j, 28) * 0.6);
   }
-  inst(new THREE.OctahedronGeometry(0.07), flowers, (o) => tc.setHex([0xffb7c5, 0xfff09a, 0xffffff][o.c]).clone(), new THREE.MeshLambertMaterial());
-  inst(new THREE.DodecahedronGeometry(1, 0), rocks, () => tc.setHex(0x8d8a84).clone(), new THREE.MeshLambertMaterial());
+  // 野営地（木箱・たる・看板）と柵：平らな場所に数か所
+  let camps = 0;
+  for (let i = 2; i < S - 2 && camps < 4; i++) for (let j = 2; j < S - 2 && camps < 4; j++) {
+    if (hgt[i][j] !== 1 || nearWater(i, j, 2) || used.has(i + ',' + j) || hash2(i, j, 51) > 0.012) continue;
+    camps++;
+    const x = wx(i), z = wz(j);
+    put('crate', x, 0.5, z, 0.4, 1.4); put('barrel', x + 0.7, 0.5, z + 0.2, 1, 1.5); put('sign', x - 0.6, 0.5, z + 0.5, 0.3, 1.5);
+    for (let k = -1; k <= 1; k++) put('fence-low-straight', x + k, 0.5, z - 1.4, 0, 1.0);
+  }
+  for (const [name, mats] of Object.entries(buckets)) {
+    if (!models[name]) continue;
+    models[name].traverse((o) => {
+      if (!o.isMesh) return;
+      const im = new THREE.InstancedMesh(o.geometry, o.material, mats.length);
+      mats.forEach((m, k) => im.setMatrixAt(k, m.clone().multiply(o.matrixWorld)));
+      im.frustumCulled = false; group.add(im);
+    });
+  }
 
   // --- 雲（土台のまわりをゆっくり回る） ---
   const clouds = new THREE.Group(); group.add(clouds);
