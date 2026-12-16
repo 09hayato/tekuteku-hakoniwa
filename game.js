@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216m';
+const VERSION = '20261216n';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -509,13 +509,14 @@ function unlocked() { return true; } // どのステージからでも遊べる
 function openSelect() {
   mode = 'select';
   const box = $('selList'); box.innerHTML = '';
-  COURSES.forEach((c, i) => {
-    const s = save[c.id], ok = unlocked(i);
-    const d = document.createElement('div'); d.className = 'card';
-    d.innerHTML = `<b>${i + 1}. ${c.name}</b><p class="sub">${s ? '◆ ' + s.gems + '/3　' + s.time.toFixed(1) + '秒' : (ok ? 'まだクリアしていない' : '前のコースをクリアで解放')}</p>`;
-    const b = document.createElement('button'); b.textContent = ok ? 'あそぶ' : '🔒'; b.disabled = !ok; b.style.marginTop = '8px';
-    b.onclick = () => { beep(700, 0.1); fade(() => startCourse(i)); };
-    d.appendChild(b); box.appendChild(d);
+  COURSES.forEach((c, i) => { // 小さなカードを並べて、カード全体をタップで開始（一覧は縦にスクロール）
+    const s = save[c.id];
+    const d = document.createElement('div'); d.className = 'cc' + (s ? ' done' : '');
+    d.innerHTML = `<span class="n">${i + 1}</span><b>${c.name}</b><p class="sub">${s ? '◆ ' + s.gems + '/3　' + s.time.toFixed(1) + '秒' : 'まだクリアしていない'}</p>`;
+    let sy = 0; // スクロールのつもりで指が動いた時は開始しない
+    d.addEventListener('pointerdown', (e) => { sy = e.clientY; });
+    d.addEventListener('click', (e) => { if (Math.abs(e.clientY - sy) > 10) return; beep(700, 0.1); fade(() => startCourse(i)); });
+    box.appendChild(d);
   });
   show('ovSel');
 }
@@ -537,7 +538,7 @@ $('bResume').onclick = togglePause; $('bP').onclick = togglePause;
 $('bRetry').onclick = () => fade(() => startCourse(courseIdx));
 $('bAgain').onclick = () => fade(() => startCourse(courseIdx));
 $('bNext').onclick = () => fade(() => startCourse(courseIdx + 1));
-$('bSel').onclick = openSelect; $('bSel2').onclick = openSelect;
+$('bSel').onclick = openSelect; $('bSelBack').onclick = () => { beep(500); mode = 'title'; show('ovTitle'); }; $('bSel2').onclick = openSelect;
 
 // ---------- 更新 ----------
 function update(dt) {
