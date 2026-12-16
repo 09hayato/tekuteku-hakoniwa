@@ -1,8 +1,10 @@
 // てくてく箱庭：ジャンプできないキャラで小さな箱庭を歩き回るゲーム本体
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216e';
+const VERSION = '20261216f';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -47,8 +49,13 @@ function toLambert(m) {
   if (!matCache.has(m)) matCache.set(m, new THREE.MeshLambertMaterial({ map: m.map, side: THREE.DoubleSide }));
   return matCache.get(m);
 }
+let heroGLTF = null;
 async function loadModels() {
   const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  // 主人公（tools/blender/hero.py で作った GLB）。失敗しても仮キャラで遊べるようにする
+  const heroP = loader.loadAsync('assets/models/hero.glb').then((g) => { heroGLTF = g; }).catch((e) => console.warn('hero.glb', e));
+  await heroP;
   await Promise.all(MODELS.map((n) => new Promise((res, rej) => loader.load(`assets/models/${n}.glb`, (g) => {
     g.scene.traverse((o) => { if (o.isMesh) o.material = toLambert(o.material); });
     g.scene.updateMatrixWorld(true);
@@ -56,7 +63,7 @@ async function loadModels() {
   }, undefined, rej))));
 }
 
-// ---------- 仮キャラ（どんぐり隊員）。のちに Blender + Mixamo の本番モデルへ差し替える ----------
+// ---------- 仮キャラ（hero.glb が読めなかった時だけ使う） ----------
 function makeHero() {
   const g = new THREE.Group();
   const mats = [];
@@ -94,6 +101,39 @@ const hero = makeHero();
 const ghost = makeHero();
 const ghostMat = new THREE.MeshBasicMaterial({ color: 0x3b2a1a, transparent: true, opacity: 0.45, depthFunc: THREE.GreaterDepth, depthWrite: false });
 ghost.traverse((o) => { if (o.isMesh) { o.material = ghostMat; o.renderOrder = 10; } });
+// Blender で作った「どんぐり隊員 ころん」に差し替え。Idle/Walk/Hurt/Cheer をミキサーで切り替える
+const HERO_SCALE = 0.62; // 全高 約1.08 → 約0.67（ブロック1個の2/3くらい）
+let anim = null;
+function useHeroModel(g) {
+  const prep = (root, matFn) => { root.scale.setScalar(HERO_SCALE); root.traverse((o) => { if (o.isMesh) { o.material = matFn(o.material); o.frustumCulled = false; } }); return root; };
+  const mats = [];
+  const lam = (m) => { const l = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors }); mats.push(l); return l; };
+  const model = prep(g.scene, lam);
+  const gmodel = prep(cloneSkinned(g.scene), () => ghostMat);
+  gmodel.traverse((o) => { if (o.isMesh) o.renderOrder = 10; });
+  for (const [root, m] of [[hero, model], [ghost, gmodel]]) {
+    const inner = root.userData.inner;
+    for (const c of [...inner.children]) if (c !== inner.userData.stars) inner.remove(c);
+    inner.add(m); inner.userData.feet = null;
+  }
+  hero.userData.mats = mats;
+  hero.userData.inner.userData.stars.position.y = 0.78;
+  const mixers = [new THREE.AnimationMixer(model), new THREE.AnimationMixer(gmodel)];
+  const acts = {};
+  for (const clip of g.animations) acts[clip.name] = mixers.map((mx) => mx.clipAction(clip));
+  for (const n of ['Hurt', 'Cheer']) for (const a of acts[n] || []) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
+  let cur = null;
+  anim = {
+    play(name, fade = 0.18) {
+      if (name === cur || !acts[name]) return;
+      const prev = cur && acts[cur]; cur = name;
+      acts[name].forEach((a, i) => { a.reset().play(); if (prev) a.crossFadeFrom(prev[i], fade, false); });
+    },
+    speed(name, k) { if (acts[name]) for (const a of acts[name]) a.timeScale = k; },
+    update(dt) { for (const mx of mixers) mx.update(dt); },
+  };
+  anim.play('Idle', 0);
+}
 // みずしぶき（湖に落ちた時）
 const splash = new THREE.Group(); splash.visible = false;
 const splashRing = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.45, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }));
@@ -551,22 +591,29 @@ function render(dt) {
     const inner = hero.userData.inner, f = inner.userData.feet;
     const hurting = P.hurt > 0, t = P.hurtT;
     // ダメージの演技：のけぞり＋ぴょんと弾かれ＋赤く点滅＋星。そのあと無敵のあいだはチカチカ
-    inner.rotation.x = hurting ? -0.7 * Math.sin(Math.PI * Math.min(1, t / 0.5)) : 0;
-    inner.rotation.z = hurting ? Math.sin(t * 38) * 0.25 * (1 - t) : 0;
+    if (anim) { // 本番モデル：のけぞりは Hurt アニメにまかせ、ここでは小さくゆらすだけ
+      anim.play(hurting || P.drown > 0 ? 'Hurt' : mode === 'clear' ? 'Cheer' : P.walk > 0 ? 'Walk' : 'Idle', hurting ? 0.08 : 0.18);
+      anim.speed('Walk', 1.5);
+      anim.update(dt);
+      inner.rotation.z = hurting ? Math.sin(t * 38) * 0.12 * (1 - t) : 0;
+    } else {
+      inner.rotation.x = hurting ? -0.7 * Math.sin(Math.PI * Math.min(1, t / 0.5)) : 0;
+      inner.rotation.z = hurting ? Math.sin(t * 38) * 0.25 * (1 - t) : 0;
+    }
     const flash = hurting ? 0.55 + 0.45 * Math.sin(t * 50) : 0;
     for (const m of hero.userData.mats) m.emissive.setRGB(flash, flash * 0.12, flash * 0.12);
     const stars = inner.userData.stars; stars.visible = hurting;
     if (hurting) { stars.rotation.y = t * 9; stars.children.forEach((s, i) => { const a = s.userData.a; s.position.set(Math.cos(a) * 0.16, Math.sin(t * 12 + a) * 0.03, Math.sin(a) * 0.16); }); }
     const show = P.drown <= 0 && !(P.inv > 0 && !hurting && Math.floor(performance.now() / 70) % 2);
     hero.visible = show; ghost.visible = show;
-    f[0].position.z = 0.02 + Math.sin(P.walk) * 0.09; f[1].position.z = 0.02 - Math.sin(P.walk) * 0.09;
-    inner.position.y = Math.abs(Math.sin(P.walk)) * 0.03 + (hurting ? Math.sin(Math.PI * Math.min(1, t / 0.45)) * 0.3 : 0);
+    if (f) { f[0].position.z = 0.02 + Math.sin(P.walk) * 0.09; f[1].position.z = 0.02 - Math.sin(P.walk) * 0.09; }
+    inner.position.y = (f ? Math.abs(Math.sin(P.walk)) * 0.03 : 0) + (hurting ? Math.sin(Math.PI * Math.min(1, t / 0.45)) * 0.3 : 0);
     blob.position.set(P.x, Math.max(0, groundAt(P.x, P.z, P.y).g) + 0.02, P.z);
     blob.visible = P.y > 0.2 && P.drown <= 0;
     const fit = Math.min(C.size, 13) * 0.55 / Math.tan(THREE.MathUtils.degToRad(20)) / Math.min(1, camera.aspect) * cam.zoom;
     look.set(0, 0, 0).addScaledVector(C.center, C.size < 16 ? 0.4 : 0.08).addScaledVector(hero.position, C.size < 16 ? 0.6 : 0.92);
     look.y = hero.position.y + 0.4;
-    ghost.position.copy(hero.position); ghost.rotation.y = hero.rotation.y; ghost.userData.inner.position.y = hero.userData.inner.position.y;
+    ghost.position.copy(hero.position); ghost.rotation.y = hero.rotation.y; ghost.userData.inner.position.y = hero.userData.inner.position.y; ghost.userData.inner.rotation.copy(hero.userData.inner.rotation);
     const cp = Math.cos(cam.pitch);
     camera.position.set(look.x + Math.sin(cam.yaw) * cp * fit, look.y + Math.sin(cam.pitch) * fit, look.z + Math.cos(cam.yaw) * cp * fit);
     if (shake > 0) { shake = Math.max(0, shake - dt); camera.position.x += (Math.random() - 0.5) * shake * 0.5; camera.position.y += (Math.random() - 0.5) * shake * 0.5; }
@@ -586,6 +633,7 @@ function frame(now) {
 // ---------- 起動 ----------
 $('ver').textContent = 'ver. ' + VERSION;
 loadModels().then(() => {
+  if (heroGLTF) useHeroModel(heroGLTF);
   mode = 'title'; show('ovTitle');
   // 画面は暗くならない軽い背景として、タイトルでも1面を表示
   buildCourse(COURSES[0]); P.safe = null; respawn(true); cam.zoom = 1.0;

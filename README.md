@@ -6,5 +6,7 @@
 - 操作: スマホは画面左半分をなぞって移動・右半分をなぞってカメラ回転・2本指で拡大縮小。PCは WASD/矢印で移動、ドラッグ/Q・E で回転、ホイールで拡大縮小
 - ルール: 段差は半ブロック(0.5)まで登れる。ジャンプなし。トゲに当たるとのけぞって直前の足場へ、湖に落ちると「ざぶん」で直前の足場へ戻る
 - コース: `courses.js`（文字=高さ、36進数で1=0.5m）。仕掛け: 階段・エレベーター・リフト・橋・カギとドア・ベルトコンベア・丸ノコ・色スイッチ（B g/tog）・色の扉（x=ONで開く/X=ONで閉まる）・色の橋（r/R）。`paint()` で文字の絵から迷路を描ける。追加後は `node tools/validate.mjs` で到達・詰み・最短手数とスイッチ回数を確認（PATH_OUT=1 で最短ルートを出力）
-- キャラは仮（どんぐり隊員、プリミティブ製）。本番は Blender + Mixamo で作って `makeHero()` を差し替える
+- 主人公「どんぐり隊員 ころん」は `tools/blender/hero.py` で作った `assets/models/hero.glb`（Idle/Walk/Hurt/Cheer）。
+  作り直し: `blender -b -P tools/blender/hero.py -- hero.glb` → `gltf-transform weld / quantize / meshopt` で圧縮（約150KB）→ `assets/models/hero.glb`。
+  確認は `tools/hero_preview.html`。読めない時は `makeHero()` の仮キャラで動く
 - 素材: Kenney "Platformer Kit" (CC0)。使用分のみ `assets/models/` に同梱（ライセンス: `assets/KENNEY_LICENSE.txt`）

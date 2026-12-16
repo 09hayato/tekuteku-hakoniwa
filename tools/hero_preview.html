@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>hero preview</title>
+<style>body{margin:0;background:#cfe8ff}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<canvas id="c"></canvas>
+<script type="module">
+// 主人公 GLB の4つのアニメを並べて確認する（tools/hero_preview.html?t=0.3 で時刻指定）
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+const r = new THREE.WebGLRenderer({ canvas: c, antialias: true }); r.setSize(960, 360); r.setPixelRatio(2);
+const s = new THREE.Scene(); s.background = new THREE.Color('#cfe8ff');
+s.add(new THREE.HemisphereLight(0xffffff, 0xb8c4d8, 1.55)); const d = new THREE.DirectionalLight(0xfff2d8, 1.5); d.position.set(-4, 9, 5); s.add(d);
+const cam = new THREE.PerspectiveCamera(30, 960 / 360, 0.1, 50); cam.position.set(0, 1.0, 6.2); cam.lookAt(0, 0.5, 0);
+const l = new GLTFLoader(); l.setMeshoptDecoder(MeshoptDecoder);
+const g = await l.loadAsync('../assets/models/hero.glb');
+const t = +(new URLSearchParams(location.search).get('t') || 0.3);
+['Idle', 'Walk', 'Hurt', 'Cheer'].forEach((n, i) => {
+  const m = clone(g.scene); m.traverse((o) => { if (o.isMesh) { o.material = new THREE.MeshLambertMaterial({ color: o.material.color, vertexColors: o.material.vertexColors }); o.frustumCulled = false; } });
+  m.position.x = (i - 1.5) * 1.35; m.rotation.y = 0.35; s.add(m);
+  const mx = new THREE.AnimationMixer(m); const clip = g.animations.find((a) => a.name === n);
+  mx.clipAction(clip).play(); mx.update(t * clip.duration);
+});
+r.render(s, cam); window.done = true;
+</script>
