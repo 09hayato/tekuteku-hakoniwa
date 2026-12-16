@@ -1,7 +1,7 @@
 // コースデータ。map の文字=高さ（36進数、1=0.5m）。'.'=何もない。座標は x=列, z=行。
 // 段差は半ブロック(1段)まで登れる。lifts: 横リフト(a≠b)・エレベーター(a=b, level→level2)
 function build(W, H) {
-  const a = Array.from({ length: H }, () => Array(W).fill('.')), over = [], ramps = [];
+  const a = Array.from({ length: H }, () => Array(W).fill('.')), over = [], ramps = [], ropes = [];
   const set = (x, z, l) => { a[z][x] = l.toString(36); };
   return {
     set,
@@ -17,7 +17,13 @@ function build(W, H) {
     ramp(x, z, d, l, rise = 2) { set(x, z, l); ramps.push({ x, z, d, rise }); },
     // 文字の高さマップ（36進数の1文字=高さ、'.'=水、' '=そのまま）を (x0,z0) から描く
     rows(x0, z0, rs) { rs.forEach((r, dz) => [...r.replace(/ /g, '')].forEach((ch, dx) => { a[z0 + dz][x0 + dx] = ch; })); },
-    over, ramps,
+    // 吊り橋：(x0,z0)→(x1,z1) のまっすぐな列に、高さ l（半段）の板をわたす。下は通れる（川・道）
+    rope(x0, z0, x1, z1, l) {
+      const n = Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0)), dx = Math.sign(x1 - x0), dz = Math.sign(z1 - z0);
+      for (let i = 0; i <= n; i++) over.push({ x: x0 + dx * i, z: z0 + dz * i, bot: l - 1, top: l, rope: true });
+      ropes.push({ x0, z0, x1, z1, l });
+    },
+    over, ramps, ropes,
     map: () => a.map((r) => r.join('')),
   };
 }
@@ -581,6 +587,124 @@ const C12 = {
     { type: 'spike', a: [0, 2], b: [0, 10], level: 8, speed: 1.0 }],
 };
 
+// ステージ13：丸太の川くだり（18マス四方）。川を流れる丸太にのって下流へ。高いところは吊り橋。
+// 地下トンネル・赤のスイッチと扉・赤と青のカギ・はしご・坂・くずれる床。高さ（半段）: 地面と川岸1・台地8・丘と見はり台12・上の段14・ゴール18
+const c13 = build(18, 18);
+c13.rows(0, 0, [
+  '8 8 8 8 8 8 8 8 8 k k k k e e e i i',
+  '8 8 8 8 8 8 8 8 8 k k k k e e e i i',
+  '8 8 8 8 8 8 8 8 8 8 8 8 8 e e e e e',
+  '8 8 8 8 8 8 8 8 8 k k k 8 e e e e e',
+  '. . . . . . . . . . 8 8 8 e e e e e',
+  '1 1 1 1 1 1 1 1 . . 8 8 8 e 8 e 8 8',
+  'c c c 1 c c c c . . 8 c c 8 8 8 8 8',
+  'c c c 1 c c c c . . 8 c c 8 8 8 8 8',
+  'c c c 1 c c c c . . 8 c c 8 8 8 8 8',
+  'c c c 1 c c c c . . 8 8 8 8 8 8 8 8',
+  'c c c 1 c c c c . . 8 8 8 8 8 8 8 8',
+  '1 1 1 1 1 1 1 1 . . 8 8 8 8 8 8 1 8',
+  '1 1 1 1 1 1 1 1 . . . . . . . . . .',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+]);
+c13.slab(3, 6, 3, 10, 4, 12);                                     // 丘の下をぬけるトンネル
+c13.rope(8, 7, 10, 7, 12);                                        // 丘⇔見はり台の吊り橋（川の上）
+c13.ramp(16, 10, 'N', 1, 3); c13.ramp(16, 9, 'N', 4, 3);          // 川岸→東の台地
+c13.ramp(14, 1, 'E', 14, 2); c13.ramp(15, 1, 'E', 16, 2);          // 上の段→ゴール
+const C13 = {
+  id: 'c13', name: '丸太の川くだり', theme: 'grass', sky: ['#6fb2ea', '#e9fbff'], rim: 0,
+  hint: '丸太は下流へ流れていく。のったら降りる場所をさがそう。高い丘へは吊り橋で',
+  map: c13.map(), ramps: c13.ramps, over: c13.over, ropes: c13.ropes,
+  logs: [{ p: [[0, 4], [8, 4], [8, 12], [17, 12]], level: 1, speed: 0.9, n: 6 }],
+  items: [
+    { t: 'S', x: 4, z: 16 }, { t: 'G', x: 17, z: 0 },
+    { t: 'B', g: 'a', tog: true, x: 3, z: 8, l: 1 },                  // トンネルの中の赤のスイッチ
+    { t: 'x', g: 'a', x: 10, z: 2 },                                  // 赤の扉（ON で開く）
+    { t: 'F', x: 11, z: 2 }, { t: 'F', x: 12, z: 2 },
+    { t: 'K', kc: 'a', x: 1, z: 1 },                                  // 赤のカギ（北西の台地）
+    { t: 'H', x: 13, z: 7, d: 'W' },                                  // 台地→見はり台
+    { t: 'K', kc: 'b', x: 1, z: 8 },                                  // 青のカギ（吊り橋の先の丘）
+    { t: 'L', kc: 'a', x: 14, z: 6 }, { t: 'H', x: 14, z: 5, d: 'N' }, // 赤のカギ穴→上の段
+    { t: 'L', kc: 'b', x: 16, z: 1 },                                 // 青のカギ穴→ゴール
+    { t: 'c', x: 7, z: 5 }, { t: 'c', x: 6, z: 1 }, { t: 'c', x: 6, z: 9 },
+  ],
+  decor: [
+    { t: 'tree', x: 0, z: 17 }, { t: 'flowers', x: 2, z: 14 }, { t: 'tree', x: 17, z: 17 }, { t: 'grass', x: 10, z: 15 },
+    { t: 'tree', x: 13, z: 16 }, { t: 'flowers', x: 7, z: 13 }, { t: 'rocks', x: 0, z: 11 },
+    { t: 'tree', x: 0, z: 6 }, { t: 'flowers', x: 5, z: 7 }, { t: 'grass', x: 6, z: 10 },
+    { t: 'tree', x: 17, z: 9 }, { t: 'flowers', x: 11, z: 10 }, { t: 'grass', x: 15, z: 8 },
+    { t: 'tree', x: 0, z: 0 }, { t: 'flowers', x: 4, z: 2 }, { t: 'grass', x: 7, z: 3 }, { t: 'rocks', x: 13, z: 3 },
+    { t: 'flowers', x: 13, z: 1 },
+  ],
+  lifts: [],
+  enemies: [{ type: 'spike', a: [9, 15], b: [16, 15], level: 1, speed: 1.3 }, { type: 'spike', a: [2, 3], b: [7, 3], level: 8, speed: 1.2 },
+    { type: 'saw', a: [10, 9], b: [15, 9], level: 8, speed: 1.4 }],
+};
+
+// ステージ14：吊り橋の大渓谷（20マス四方）。北へ流れる川の丸太・高さのちがう2本の吊り橋・地下トンネル・
+// 赤のスイッチとカギのおり・赤と青のカギ・はしご・坂・すべり台・コンベア・くずれる床。高さ（半段）: 地面1・中の段8・北の段16・塔24
+const c14 = build(20, 20);
+c14.rows(0, 0, [
+  'g g g g g g g g g . g g g g g g o o o o',
+  'g g g g g g g g 1 . g g g g g g o o o o',
+  'g g g g g g g g 1 . g g g g g g o o o o',
+  'g g g g g g g . . . . . g g g g k g k g',
+  'g g g g g g g g g . g g g g g g g g g g',
+  'g g g g g g g g g . g g g g g g g g g g',
+  '8 8 8 8 k 8 k 8 8 . 8 8 8 8 8 8 8 8 8 8',
+  '8 8 8 8 8 8 8 8 8 . 8 8 8 8 8 8 8 8 8 8',
+  '8 8 8 8 1 8 8 8 8 . 8 8 8 8 8 8 8 k 8 8',
+  '8 8 8 8 1 8 8 8 8 . 8 8 8 8 8 8 k 8 k 8',
+  '8 8 8 8 1 8 8 8 8 . 8 8 8 8 8 8 8 8 8 8',
+  '8 8 8 8 1 8 8 . . . . . 8 8 8 8 8 8 8 8',
+  '8 8 8 8 1 8 8 8 8 . 8 8 8 8 8 8 8 8 8 8',
+  '8 8 8 8 1 8 8 8 8 . 8 8 8 8 8 8 8 8 8 8',
+  '1 1 1 1 1 1 1 1 1 . 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 . k 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 . k 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 . k 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 . k 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 . k 1 1 1 1 1 1 1 1 1',
+]);
+c14.slab(4, 8, 4, 13, 4, 8);                                      // 西の中の段の下のトンネル
+c14.rope(7, 11, 11, 11, 8);                                       // 中の段どうしの吊り橋
+c14.rope(7, 3, 11, 3, 16);                                        // 北の段どうしの高い吊り橋
+c14.ramp(15, 14, 'N', 1, 3); c14.ramp(15, 13, 'N', 4, 3);         // 東の川岸→中の段
+c14.ramps.push({ x: 12, z: 6, d: 'N', rise: 3, slide: true }, { x: 12, z: 7, d: 'N', rise: 3, slide: true }); // 北の段→中の段のすべり台
+c14.set(12, 6, 13); c14.set(12, 7, 10);
+const C14 = {
+  id: 'c14', name: '吊り橋の大渓谷', theme: 'grass', sky: ['#5f86d6', '#ffd0a0'], rim: 0,
+  hint: '川は北へ流れる。黄のカギは川の終点。丸太で東の岸へ、吊り橋で西へもどり、高い吊り橋でまた東へ',
+  map: c14.map(), ramps: c14.ramps, over: c14.over, ropes: c14.ropes,
+  logs: [{ p: [[9, 19], [9, 0]], level: 1, speed: 1.0, n: 6 }],
+  items: [
+    { t: 'S', x: 2, z: 18 }, { t: 'G', x: 18, z: 1 },
+    { t: 'B', g: 'a', tog: true, x: 1, z: 15 },                       // 赤のスイッチ
+    { t: 'K', kc: 'b', x: 4, z: 8 },                                  // 青のカギ（トンネルのおく）
+    { t: 'L', kc: 'c', x: 4, z: 13 },                                 // トンネルの入口は黄のカギ穴
+    { t: 'K', kc: 'c', x: 8, z: 2 }, { t: 'W', id: 1, x: 8, z: 1 }, { t: 'W', id: 1, x: 18, z: 17 }, // 川の終点の小さな岸：黄のカギと、東の川岸へ出る土管
+    { t: 'x', g: 'a', x: 17, z: 10 }, { t: 'K', kc: 'a', x: 17, z: 9 }, // 赤のカギのおり
+    ...[13, 14].map((x) => ({ t: 'V', x, z: 12, d: 'E' })),           // 吊り橋の手前のコンベア
+    { t: 'L', kc: 'a', x: 5, z: 7 }, { t: 'H', x: 5, z: 6, d: 'N' },  // 赤のカギ穴→北の段へのはしご
+    ...[[6, 3], [7, 4], [8, 4], [7, 2]].map(([x, z]) => ({ t: 'F', x, z })), // 高い吊り橋の手前はくずれる床
+    { t: 'L', kc: 'b', x: 17, z: 4 }, { t: 'H', x: 17, z: 3, d: 'N' }, // 青のカギ穴→塔へのはしご
+    { t: 'c', x: 0, z: 19 }, { t: 'c', x: 19, z: 13 }, { t: 'c', x: 0, z: 0 },
+  ],
+  decor: [
+    { t: 'tree', x: 0, z: 14 }, { t: 'flowers', x: 6, z: 17 }, { t: 'grass', x: 3, z: 16 },
+    { t: 'tree', x: 19, z: 19 }, { t: 'flowers', x: 13, z: 17 }, { t: 'rocks', x: 17, z: 15 }, { t: 'grass', x: 12, z: 18 },
+    { t: 'tree', x: 0, z: 8 }, { t: 'flowers', x: 2, z: 11 }, { t: 'grass', x: 7, z: 9 },
+    { t: 'tree', x: 19, z: 7 }, { t: 'flowers', x: 14, z: 9 }, { t: 'grass', x: 11, z: 7 },
+    { t: 'tree', x: 1, z: 2 }, { t: 'flowers', x: 3, z: 4 }, { t: 'grass', x: 13, z: 1 }, { t: 'rocks', x: 14, z: 4 },
+  ],
+  lifts: [],
+  enemies: [{ type: 'spike', a: [1, 17], b: [7, 17], level: 1, speed: 1.2 }, { type: 'saw', a: [11, 9], b: [15, 9], level: 8, speed: 1.4 },
+    { type: 'spike', a: [11, 1], b: [15, 1], level: 16, speed: 1.2 }, { type: 'spike', a: [1, 9], b: [3, 9], level: 8, speed: 1.0 }],
+};
+
 export const COURSES = [
   C1,
   C2,
@@ -622,4 +746,6 @@ export const COURSES = [
   C10,
   C11,
   C12,
+  C13,
+  C14,
 ];

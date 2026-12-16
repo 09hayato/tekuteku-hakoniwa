@@ -1,10 +1,10 @@
-// てくてく箱庭：ジャンプできないキャラで小さな箱庭を歩き回るゲーム本体
+// てくてく：ジャンプできないキャラで小さな箱庭を歩き回るゲーム本体
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216n';
+const VERSION = '20261216o';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -40,6 +40,12 @@ const warpSwirlGeo = new THREE.RingGeometry(0.12, 0.3, 20, 1, 0, Math.PI * 1.4).
 const warpSwirlMat = new THREE.MeshBasicMaterial({ color: 0xbfa6ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
 const wheelMat = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
 const wheelHubMat = new THREE.MeshLambertMaterial({ color: 0xe85d5d });
+const logBarkMat = new THREE.MeshLambertMaterial({ color: 0x8a5a2b }), logCutMat = new THREE.MeshLambertMaterial({ color: 0xe8c690 });
+const logGeo = new THREE.CylinderGeometry(0.34, 0.34, 1.5, 12, 1).rotateZ(Math.PI / 2); // x 方向に長い丸太
+const logRingGeo = new THREE.TorusGeometry(0.2, 0.025, 4, 14).rotateY(Math.PI / 2);
+const ripGeo = new THREE.RingGeometry(0.42, 0.52, 20).rotateX(-Math.PI / 2), ripMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false });
+const plankMat = new THREE.MeshLambertMaterial({ color: 0xb98a55 }), ropeMat = new THREE.MeshLambertMaterial({ color: 0xe6d3a3 }), postMat = new THREE.MeshLambertMaterial({ color: 0x7a4a1e });
+const liftHW = (l) => l.log ? (l.log.ax ? [0.78, 0.45] : [0.45, 0.78]) : l.wheel ? [0.7, 0.7] : [0.5, 0.5]; // 床の半分の幅（丸太は流れる向きに長い）
 const slideMat = new THREE.MeshLambertMaterial({ color: 0x9fdcff, emissive: 0x1d4a66 });
 const DIRS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const CONV_YAW = 0, CONV_SPEED = 1.5;
@@ -207,7 +213,7 @@ function buildCourse(def) {
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, keys: {}, locks: [], btnOn: false, done: false,
-    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], ladders: [], crumbles: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
+    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], ladders: [], crumbles: [], lifts: [], logs: [], ropes: [], enemies: [], lock: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
   const buckets = {};
@@ -228,6 +234,7 @@ function buildCourse(def) {
     if (n % 2) place(t.low, x, y0, z, 0); else place(t.block, x, y0, z, 0);
   }
   for (const o of def.over || []) { // 空中の足場の上面
+    if (o.rope) continue;
     const t = altSet.has(o.x + ',' + o.z) ? THEME[def.theme === 'snow' ? 'grass' : 'snow'] : th;
     if (o.top % 2) place(t.low, o.x, (o.top - 1) / 2, o.z, 0); else place(t.block, o.x, o.top / 2 - 1, o.z, 0);
   }
@@ -359,6 +366,49 @@ function buildCourse(def) {
       st.lifts.push({ o, wheel: w, hub, phase: i / n, x: w.x, z: w.z, top: w.y * 0.5, dx: 0, dz: 0 });
     }
   }
+  // 流れる丸太：川の道すじ p（マスの点の列）を上流→下流へ speed マス/秒で流れる。下流のはしで沈み、上流からまた出てくる
+  for (const lg of def.logs || []) {
+    const pts = lg.p, segs = []; let total = 0;
+    for (let i = 1; i < pts.length; i++) { const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push({ a: pts[i - 1], b: pts[i], len, s0: total }); total += len; }
+    const n = lg.n || 3;
+    for (let i = 0; i < n; i++) {
+      const o = new THREE.Group(); group.add(o);
+      const body = new THREE.Mesh(logGeo, logBarkMat); o.add(body);
+      for (const sx of [-1, 1]) { const cap = new THREE.Mesh(new THREE.CircleGeometry(0.33, 12).rotateY(sx * Math.PI / 2), logCutMat); cap.position.x = sx * 0.751; o.add(cap); const ring = new THREE.Mesh(logRingGeo, logBarkMat); ring.position.x = sx * 0.755; o.add(ring); }
+      const rip = new THREE.Mesh(ripGeo, ripMat.clone()); rip.scale.set(2.1, 1, 1.1); group.add(rip);
+      const L = { o, rip, log: { segs, total, speed: lg.speed || 0.9, off: total * i / n, ax: true }, top: (lg.level ?? 1) * 0.5, base: (lg.level ?? 1) * 0.5, x: pts[0][0], z: pts[0][1], dx: 0, dz: 0 };
+      st.lifts.push(L); st.logs.push(L);
+    }
+  }
+  // 吊り橋：板（上面＝高さ l）とロープの手すり、両はしの柱
+  for (const r of def.ropes || []) {
+    const n = Math.max(Math.abs(r.x1 - r.x0), Math.abs(r.z1 - r.z0)), dx = Math.sign(r.x1 - r.x0), dz = Math.sign(r.z1 - r.z0), y = r.l * 0.5;
+    const along = dx ? 'x' : 'z', planks = [];
+    for (let i = 0; i <= n; i++) for (let k = 0; k < 3; k++) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(dx ? 0.28 : 0.96, 0.08, dx ? 0.96 : 0.28), plankMat);
+      const t = (i + (k - 1) * 0.33) ; p.position.set(r.x0 + dx * t, y - 0.04, r.z0 + dz * t); group.add(p);
+      planks.push({ p, u: (t + 0.5) / (n + 1) });
+    }
+    const side = [dz ? 1 : 0, dx ? 1 : 0]; // 横の向き
+    const ends = [[r.x0 - dx * 0.5, r.z0 - dz * 0.5], [r.x1 + dx * 0.5, r.z1 + dz * 0.5]];
+    const ropes = [];
+    for (const sgn of [-1, 1]) {
+      for (const [ex, ez] of ends) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.0, 8), postMat); post.position.set(ex + side[0] * sgn * 0.46, y + 0.4, ez + side[1] * sgn * 0.46); group.add(post); }
+      const len = n + 1, segN = 10;
+      for (let j = 0; j < segN; j++) { // 手すりのロープ（たるんだ曲線）
+        const u0 = j / segN, u1 = (j + 1) / segN, sag = (u) => 0.82 - Math.sin(Math.PI * u) * 0.18;
+        const a = new THREE.Vector3(ends[0][0] + dx * len * u0 + side[0] * sgn * 0.46, y + sag(u0), ends[0][1] + dz * len * u0 + side[1] * sgn * 0.46);
+        const b = new THREE.Vector3(ends[0][0] + dx * len * u1 + side[0] * sgn * 0.46, y + sag(u1), ends[0][1] + dz * len * u1 + side[1] * sgn * 0.46);
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, a.distanceTo(b), 5), ropeMat);
+        m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); group.add(m); ropes.push(m);
+      }
+      for (let i = 0; i <= n; i++) { // 板と手すりをつなぐ細いロープ
+        const v = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.72, 4), ropeMat);
+        v.position.set(r.x0 + dx * i + side[0] * sgn * 0.46, y + 0.36, r.z0 + dz * i + side[1] * sgn * 0.46); group.add(v);
+      }
+    }
+    st.ropes.push({ r, planks, y, dx, dz, n, sway: 0 });
+  }
   for (const e of def.enemies) {
     let o, disc = null;
     if (e.type === 'saw') { // 丸ノコ：進行方向にそって立てて回す
@@ -393,7 +443,7 @@ function sample(px, pz, y) {
     else if (o.bot < y + HEAD) return Infinity;
   }
   if (h !== Infinity) for (const l of C.lifts) {
-    { const hw = l.wheel ? 0.7 : 0.5; if (Math.abs(px - l.x) <= hw && Math.abs(pz - l.z) <= hw && !(y !== undefined && l.top - 0.3 >= y + HEAD)) h = Math.max(h, l.top); } // 頭より上を通る床は無視
+    { const [hx, hz] = liftHW(l); if (Math.abs(px - l.x) <= hx && Math.abs(pz - l.z) <= hz && !(y !== undefined && l.top - 0.3 >= y + HEAD)) h = Math.max(h, l.top); } // 頭より上を通る床は無視
   }
   return h;
 }
@@ -406,7 +456,7 @@ function groundAt(x, z, y) {
     if (h <= y + STEP && h > g) g = h;
   }
   for (const l of C.lifts) {
-    { const hw = l.wheel ? 0.7 : 0.5; if (Math.abs(x - l.x) <= hw + R * 0.5 && Math.abs(z - l.z) <= hw + R * 0.5 && Math.abs(l.top - g) < 1e-6) lift = l; }
+    { const [hx, hz] = liftHW(l); if (Math.abs(x - l.x) <= hx + R * 0.5 && Math.abs(z - l.z) <= hz + R * 0.5 && Math.abs(l.top - g) < 1e-6) lift = l; }
   }
   return { g, lift };
 }
@@ -545,6 +595,21 @@ function update(dt) {
   C.time += dt; P.inv = Math.max(0, P.inv - dt);
   // 動く床・トゲ
   for (const l of C.lifts) {
+    if (l.log) { // 流れる丸太
+      const lg = l.log, s0 = (C.time * lg.speed + lg.off) % lg.total;
+      const sg = lg.segs.find((q) => s0 < q.s0 + q.len) || lg.segs[lg.segs.length - 1], u = (s0 - sg.s0) / sg.len;
+      const nx = sg.a[0] + (sg.b[0] - sg.a[0]) * u, nz = sg.a[1] + (sg.b[1] - sg.a[1]) * u;
+      const fresh = Math.hypot(nx - l.x, nz - l.z) > 1; // 上流にもどった時は運ばない
+      l.dx = fresh ? 0 : nx - l.x; l.dz = fresh ? 0 : nz - l.z; l.x = nx; l.z = nz;
+      lg.ax = Math.abs(sg.b[0] - sg.a[0]) >= Math.abs(sg.b[1] - sg.a[1]);
+      const left = lg.total - s0, sink = Math.max(0, 1 - left / 0.9), rise = Math.max(0, 1 - s0 / 0.6); // 下流のはしで沈む・上流で浮かぶ
+      l.top = l.base - Math.max(sink, rise) * 0.9;
+      const bob = Math.sin(C.time * 2.4 + lg.off) * 0.03;
+      l.o.position.set(nx, l.top - 0.32 + bob, nz); l.o.rotation.y = lg.ax ? 0 : Math.PI / 2; l.o.rotation.x = Math.sin(C.time * 1.7 + lg.off) * 0.05;
+      l.o.children[0].rotation.x = s0 * 1.2; // ころがるように少し回る
+      l.rip.position.set(nx, 0.02, nz); l.rip.rotation.y = l.o.rotation.y; l.rip.material.opacity = 0.45 * (1 - Math.max(sink, rise));
+      continue;
+    }
     if (l.wheel) { // 観覧車のゴンドラ
       const w = l.wheel, a = (C.time / w.period + l.phase) * Math.PI * 2 * (w.dir || 1);
       const off = Math.cos(a) * w.r, nx = w.axis === 'z' ? w.x : w.x + off, nz = w.axis === 'z' ? w.z + off : w.z;
@@ -557,6 +622,12 @@ function update(dt) {
     l.dx = nx - l.x; l.dz = nz - l.z; l.x = nx; l.z = nz;
     l.top = l.la + (l.lb - l.la) * k;
     l.o.position.set(nx, l.top - 0.3, nz);
+  }
+  for (const rp of C.ropes) { // 吊り橋：乗るとゆらゆら
+    const on = Math.abs(P.y - rp.y) < 0.08 && (rp.dx ? Math.abs(P.z - rp.r.z0) < 0.6 && P.x > Math.min(rp.r.x0, rp.r.x1) - 0.5 && P.x < Math.max(rp.r.x0, rp.r.x1) + 0.5
+      : Math.abs(P.x - rp.r.x0) < 0.6 && P.z > Math.min(rp.r.z0, rp.r.z1) - 0.5 && P.z < Math.max(rp.r.z0, rp.r.z1) + 0.5);
+    rp.sway += ((on ? 1 : 0) - rp.sway) * Math.min(1, dt * 3);
+    for (const pk of rp.planks) pk.p.position.y = rp.y - 0.04 - Math.sin(Math.PI * pk.u) * (0.02 + 0.05 * rp.sway * (0.6 + 0.4 * Math.sin(C.time * 5)));
   }
   for (const e of C.enemies) {
     e.p += e.dir * e.speed * dt;

@@ -29,6 +29,17 @@ for (const c of COURSES) {
     const [dx, dz] = DIR[h.d], wx = h.x + dx, wz = h.z + dz, top = h.top ?? lvl(wx, wz);
     links.push([`${h.x},${h.z},${lvl(h.x, h.z)}`, `${wx},${wz},${top}`, h.g], [`${wx},${wz},${top}`, `${h.x},${h.z},${lvl(h.x, h.z)}`, h.g]);
   }
+  const logNext = new Map(); // 流れる丸太：川のマス i から下流のマス j へ運ばれる（上流へは行けない）
+  for (const lg of c.logs || []) {
+    const cells = [];
+    for (let i = 1; i < lg.p.length; i++) { const [ax, az] = lg.p[i - 1], [bx, bz] = lg.p[i], n = Math.max(Math.abs(bx - ax), Math.abs(bz - az));
+      for (let k = i === 1 ? 0 : 1; k <= n; k++) cells.push([ax + Math.sign(bx - ax) * k, az + Math.sign(bz - az) * k]); }
+    const lv = lg.level ?? 1, use = cells.slice(2, -1); // 上流のはし（浮かぶ所）と下流のはし（沈む所）では乗り降りしない
+    use.forEach(([x, z], i) => {
+      const k = x + ',' + z; liftLv.set(k, [...new Set([...(liftLv.get(k) || []), lv])]); logNext.set(k, true);
+      for (const [x2, z2] of use.slice(i + 1)) links.push([`${x},${z},${lv}`, `${x2},${z2},${lv}`]);
+    });
+  }
   for (const l of c.lifts) {
     const lv = [l.level, l.level2 ?? l.level], cells = [l.a, l.b].map((p) => p[0] + ',' + p[1]);
     for (const k of cells) liftLv.set(k, [...new Set([...(liftLv.get(k) || []), ...lv])]);
@@ -66,6 +77,7 @@ for (const c of COURSES) {
   // 1歩ぶんの移動：(x,z,l) から (dx,dz) へ。結果は [x, z, 高さ, 状態, スイッチを踏んだか] の配列
   const step = (x, z, l, st, dx, dz, depth = 0) => {
     const out = [], nx = x + dx, nz = z + dz;
+    if (logNext.has(x + ',' + z) && logNext.has(nx + ',' + nz)) return out; // 丸太から丸太へは歩いて行けない（流れにまかせる）
     const sp = overs.get(nx + ',' + nz) || [];
     if (sp.some((o) => o.bot <= l + 1 && o.top >= l + 2)) return out; // 空中の足場に体がぶつかる
     let cand = [...levelsOf(nx, nz, st), ...sp.map((o) => o.top)].filter((v) => v - l <= 1)

@@ -109,6 +109,7 @@ export function buildCliffs(def, theme, isHidden) {
   // 空中の足場：側面（となりに同じ高さの足場がなければ）と裏面
   const overAt = new Map(); for (const o of def.over || []) overAt.set(o.x + ',' + o.z + ',' + o.bot + ',' + o.top, o);
   for (const o of def.over || []) {
+    if (o.rope) continue; // 吊り橋は game.js が板とロープで描く
     const y0 = o.top % 2 ? (o.top - 1) / 2 : o.top / 2 - 1, yb = o.bot * 0.5, e = 0.49;
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       if (overAt.has((o.x + dx) + ',' + (o.z + dz) + ',' + o.bot + ',' + o.top)) continue;
