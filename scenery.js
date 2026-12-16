@@ -106,6 +106,22 @@ export function buildCliffs(def, theme, isHidden) {
       if (dx) wall('x', x + dx * e, z - e, z + e, yb, y0); else wall('z', z + dz * e, x - e, x + e, yb, y0);
     }
   }
+  // 空中の足場：側面（となりに同じ高さの足場がなければ）と裏面
+  const overAt = new Map(); for (const o of def.over || []) overAt.set(o.x + ',' + o.z + ',' + o.bot + ',' + o.top, o);
+  for (const o of def.over || []) {
+    const y0 = o.top % 2 ? (o.top - 1) / 2 : o.top / 2 - 1, yb = o.bot * 0.5, e = 0.49;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (overAt.has((o.x + dx) + ',' + (o.z + dz) + ',' + o.bot + ',' + o.top)) continue;
+      const hn = topAt(o.x + dx, o.z + dz); if (hn >= y0) continue;
+      const b = Math.max(yb, hn);
+      if (y0 > b + 0.01) { if (dx) wall('x', o.x + dx * e, o.z - e, o.z + e, b, y0); else wall('z', o.z + dz * e, o.x - e, o.x + e, b, y0); }
+    }
+    if (y0 > yb + 0.01) { // 裏面
+      const s0 = pos.length / 3;
+      for (const [ux, uz] of [[-e, -e], [e, -e], [-e, e], [e, e]]) vtx(o.x + ux, yb, o.z + uz, ux, y0);
+      idx.push(s0, s0 + 1, s0 + 2, s0 + 1, s0 + 3, s0 + 2);
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -119,9 +135,9 @@ export function buildCliffs(def, theme, isHidden) {
 }
 
 // ---- ジオラマ本体 ----
-export function buildScenery(scene, theme, W, H, seed, models) {
+export function buildScenery(scene, theme, W, H, seed, models, M = 7) { // M=コースのまわりの景色の幅（0=コースそのものが箱庭）
   const P = PAL[theme], rand = rng(seed * 977 + 13);
-  const M = 7, S = Math.max(W, H) + M * 2;     // 一辺 S マスの四角い土台
+  const S = Math.max(W, H) + M * 2;     // 一辺 S マスの四角い土台
   const ox = (W - S) / 2, oz = (H - S) / 2;     // 土台の左上マスのワールド座標
   const group = new THREE.Group(); scene.add(group);
   const cx = (W - 1) / 2, cz = (H - 1) / 2;
@@ -227,7 +243,7 @@ export function buildScenery(scene, theme, W, H, seed, models) {
   const cm = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.93 }), 72);
   let n = 0;
   for (let i = 0; i < 18; i++) {
-    const ang = rand() * Math.PI * 2, r = S * 0.78 + rand() * 14, y = -3 + rand() * 24;
+    const ang = rand() * Math.PI * 2, r = Math.max(S * 0.78, S / 2 + 12) + rand() * 14, y = M ? -3 + rand() * 24 : -9 + rand() * 12; // 小さい箱庭は雲の上にうかぶ
     const bx = Math.cos(ang) * r, bz = Math.sin(ang) * r;
     for (let j = 0; j < 4 && n < 72; j++, n++) {
       const s = 1.5 + rand() * 1.8;

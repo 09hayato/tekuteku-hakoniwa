@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216g';
+const VERSION = '20261216h';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -191,8 +191,10 @@ function buildCourse(def) {
   const cells = [];
   for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
     const ch = def.map[z][x];
-    cells.push({ h: ch === '.' ? -Infinity : parseInt(ch, 36) * 0.5, hidden: false, blocked: false });
+    cells.push({ h: ch === '.' ? -Infinity : parseInt(ch, 36) * 0.5, hidden: false, blocked: false, over: [] });
   }
+  // 空中の足場（橋・アーチ・トンネルの天井）：同じマスの上に別の床。bot〜top（半段単位）
+  for (const o of def.over || []) cells[o.z * W + o.x].over.push({ bot: o.bot * 0.5, top: o.top * 0.5 });
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
@@ -216,6 +218,10 @@ function buildCourse(def) {
     const t = altSet.has(x + ',' + z) ? THEME[def.theme === 'snow' ? 'grass' : 'snow'] : th; // 迷路の壁などは別の色のブロック
     if (n % 2) place(t.low, x, y0, z, 0); else place(t.block, x, y0, z, 0);
   }
+  for (const o of def.over || []) { // 空中の足場の上面
+    const t = altSet.has(o.x + ',' + o.z) ? THEME[def.theme === 'snow' ? 'grass' : 'snow'] : th;
+    if (o.top % 2) place(t.low, o.x, (o.top - 1) / 2, o.z, 0); else place(t.block, o.x, o.top / 2 - 1, o.z, 0);
+  }
   const rnd = (x, z) => { const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return v - Math.floor(v); };
   for (const d of def.decor) {
     const name = th[d.t] || d.t;
@@ -236,7 +242,7 @@ function buildCourse(def) {
   // 動くもの・仕掛け
   const add = (name, s = 1) => { const o = models[name].clone(true); o.scale.setScalar(s); group.add(o); return o; };
   for (const it of def.items) {
-    const y = topOf(it.x, it.z);
+    const y = it.l != null ? it.l * 0.5 : topOf(it.x, it.z); // l があれば空中の足場の上
     if (it.t === 'S') st.start = { x: it.x, z: it.z, y };
     else if (it.t === 'G') {
       const flag = add('flag', 1.6); flag.position.set(it.x, y, it.z);
@@ -305,7 +311,7 @@ function buildCourse(def) {
   }
   st.center = new THREE.Vector3((W - 1) / 2, 1, (H - 1) / 2);
   st.size = Math.max(W, H);
-  st.scenery = buildScenery(scene, def.theme, W, H, +def.id.slice(1) || 1, models);
+  st.scenery = buildScenery(scene, def.theme, W, H, +def.id.slice(1) || 1, models, def.rim ?? 7);
   C = st;
   group.add(hero, blob, ghost, splash);
   return st;
@@ -313,11 +319,16 @@ function buildCourse(def) {
 
 // ---------- 当たり判定 ----------
 const COR = [[R, R], [R, -R], [-R, R], [-R, -R]];
-function sample(px, pz) {
+const HEAD = 0.8; // 頭の高さ。これより低い天井にはぶつかる
+function sample(px, pz, y) {
   const cx = Math.round(px), cz = Math.round(pz);
   const c = C.cellAt(cx, cz);
   let h = -Infinity;
   if (c && !c.hidden) h = c.blocked ? Infinity : c.h;
+  if (c && c.over.length && h <= y + STEP) for (const o of c.over) { // 空中の足場：足もとなら床、体にかかれば壁、頭より上なら無視
+    if (o.top <= y + STEP) h = Math.max(h, o.top);
+    else if (o.bot < y + HEAD) return Infinity;
+  }
   if (h !== Infinity) for (const l of C.lifts) {
     if (Math.abs(px - l.x) <= 0.5 && Math.abs(pz - l.z) <= 0.5) h = Math.max(h, l.top);
   }
@@ -328,7 +339,7 @@ const P = { hurt: 0, hurtT: 0, kx: 0, kz: 0, drown: 0, x: 0, y: 0, z: 0, vy: 0, 
 function groundAt(x, z, y) {
   let g = -Infinity, lift = null;
   for (const [dx, dz] of COR) {
-    const h = sample(x + dx, z + dz);
+    const h = sample(x + dx, z + dz, y);
     if (h <= y + STEP && h > g) g = h;
   }
   for (const l of C.lifts) {
@@ -336,7 +347,7 @@ function groundAt(x, z, y) {
   }
   return { g, lift };
 }
-const canStand = (x, z, y) => COR.every(([dx, dz]) => sample(x + dx, z + dz) <= y + STEP);
+const canStand = (x, z, y) => COR.every(([dx, dz]) => sample(x + dx, z + dz, y) <= y + STEP);
 
 function respawn(toStart = false) {
   const s = (!toStart && P.safe) ? P.safe : C.start;
@@ -545,7 +556,7 @@ function update(dt) {
     if (P.y <= g) { P.y = g; P.vy = 0; P.grounded = true; } else P.grounded = false;
   } else { P.y = g; P.vy = 0; P.grounded = true; }
   // 安全な足場（段差のない静止した地面で、トゲから離れている）を覚えておく。落ちた時の復帰先
-  if (P.grounded && !P.lift && g !== -Infinity && !(C.cellAt(Math.round(P.x), Math.round(P.z)) || {}).moving && COR.every(([dx, dz]) => sample(P.x + dx, P.z + dz) === g)
+  if (P.grounded && !P.lift && g !== -Infinity && !(C.cellAt(Math.round(P.x), Math.round(P.z)) || {}).moving && COR.every(([dx, dz]) => sample(P.x + dx, P.z + dz, P.y) === g)
       && C.enemies.every((e) => Math.hypot(P.x - e.x, P.z - e.z) > 2.2)) {
     P.safeT += dt;
     if (P.safeT > 0.4) P.safe = { x: P.x, y: g, z: P.z };
@@ -563,7 +574,7 @@ function update(dt) {
       hudUpdate();
     }
   }
-  if (C.lock && C.lock.open === 0 && C.hasKey && Math.hypot(P.x - C.lock.x, P.z - C.lock.z) < 1.0) {
+  if (C.lock && C.lock.open === 0 && C.hasKey && Math.hypot(P.x - C.lock.x, P.z - C.lock.z) < 1.0 && Math.abs(P.y - C.lock.y) < 0.6) {
     C.lock.open = 1; C.cellAt(C.lock.x, C.lock.z).blocked = false; beep(500, 0.3, 'square', 0.08, 900); toast('とびらがあいた！'); C.hasKey = false; hudUpdate();
   }
   if (C.lock && C.lock.open) { C.lock.o.scale.multiplyScalar(0.85); if (C.lock.o.scale.x < 0.02) C.lock.o.visible = false; }

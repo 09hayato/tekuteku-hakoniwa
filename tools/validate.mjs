@@ -14,6 +14,8 @@ for (const c of COURSES) {
   const bit = (g) => 1 << groups.indexOf(g);
   const cellItem = new Map(); for (const i of c.items) if ('BrRxXLKPW'.includes(i.t)) cellItem.set(i.x + ',' + i.z, i);
   const lock = at('L')[0];
+  const overs = new Map(); for (const o of c.over || []) { const k = o.x + ',' + o.z; if (!overs.has(k)) overs.set(k, []); overs.get(k).push(o); }
+  const itemLv = (i) => i.l ?? lvl(i.x, i.z);
   const liftLv = new Map(), links = [];
   for (const l of c.lifts) {
     const lv = [l.level, l.level2 ?? l.level], cells = [l.a, l.b].map((p) => p[0] + ',' + p[1]);
@@ -34,11 +36,12 @@ for (const c of COURSES) {
     }
     const l = lvl(x, z); return l === null ? [] : [l];
   };
-  const enter = (x, z, st) => { // マスに入った時の変化
-    let { m, k, d } = st; const it = cellItem.get(x + ',' + z);
+  const enter = (x, z, st, nl) => { // マスに入った時の変化（アイテムと同じ高さの時だけ）
+    let { m, k, d } = st; let it = cellItem.get(x + ',' + z);
+    if (it && 'BK'.includes(it.t) && nl !== itemLv(it)) it = null;
     if (it && it.t === 'B') { if (it.tog) m ^= bit(it.g || 'a'); else m |= bit(it.g || 'a'); }
     if (it && it.t === 'K') k = 1;
-    if (lock && k && !d && Math.abs(lock.x - x) + Math.abs(lock.z - z) === 1) { d = 1; k = 0; }
+    if (lock && k && !d && Math.abs(lock.x - x) + Math.abs(lock.z - z) === 1 && nl === itemLv(lock)) { d = 1; k = 0; }
     return { m, k, d };
   };
   const key = (x, z, l, st) => `${x},${z},${l},${st.m},${st.k},${st.d}`;
@@ -47,12 +50,18 @@ for (const c of COURSES) {
     const out = [];
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, nz = z + dz;
-      for (const nl of levelsOf(nx, nz, st)) if (nl - l <= 1) {
-        const ns = enter(nx, nz, st); const it = cellItem.get(nx + ',' + nz);
+      const sp = overs.get(nx + ',' + nz) || [];
+      if (sp.some((o) => o.bot <= l + 1 && o.top >= l + 2)) continue; // 空中の足場に体がぶつかる
+      let cand = [...levelsOf(nx, nz, st), ...sp.map((o) => o.top)].filter((v) => v - l <= 1)
+        .filter((v) => !sp.some((o) => o.top > v && o.bot < v + 2)); // 天井が低すぎる所には立てない
+      if (!liftLv.has(nx + ',' + nz) && cand.length) cand = [Math.max(...cand)]; // 落ちる時はいちばん上の床に着く
+      for (const nl of cand) {
+        const ns = enter(nx, nz, st, nl); const it0 = cellItem.get(nx + ',' + nz);
+        const it = it0 && (it0.t !== 'W' || nl === itemLv(it0)) ? it0 : null;
         if (it && it.t === 'W' && (!it.g || (ns.m & bit(it.g)))) { // ワープ土管：相手の土管へ
           const to = c.items.find((o) => o.t === 'W' && o.id === it.id && o !== it);
           out.push([to.x, to.z, lvl(to.x, to.z), ns, 0]);
-        } else out.push([nx, nz, nl, ns, it && it.t === 'B' ? 1 : 0]);
+        } else out.push([nx, nz, nl, ns, it && it.t === 'B' && nl === itemLv(it) ? 1 : 0]);
       }
     }
     for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); out.push([bx, bz, bl, st, 0]); }
@@ -70,7 +79,7 @@ for (const c of COURSES) {
   const S = at('S')[0], G = at('G')[0];
   const st0 = { m: 0, k: 0, d: 0 };
   const all = flood([S.x, S.z, lvl(S.x, S.z), st0]);
-  const reach = (p) => { let best = null; for (const [k, v] of all) { const [x, z] = k.split(',').map(Number); if (x === p.x && z === p.z && (!best || v.n < best.n)) best = v; } return best; };
+  const reach = (p) => { let best = null; for (const [k, v] of all) { const [x, z, l] = k.split(',').map(Number); if (x === p.x && z === p.z && l === itemLv(p) && (!best || v.n < best.n)) best = v; } return best; };
   const rep = [];
   const g = reach(G);
   if (process.env.PATH_OUT && g) { // 最短ルートを JSON で出す（自動操縦の確認用）
