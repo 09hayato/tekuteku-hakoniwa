@@ -162,7 +162,7 @@ const C3 = {
     { a: [4, 1], b: [4, 1], level: 12, level2: 18, period: 7 },
   ],
   enemies: [
-    { type: 'saw', a: [6, 5], b: [6, 8], level: 12, speed: 1.2 },
+    { type: 'saw', a: [0, 4], b: [4, 4], level: 12, speed: 1.2 }, // 1マス幅の橋の上には置かない（よけられないため）
     { type: 'saw', a: [9, 3], b: [13, 3], level: 12, speed: 1.6 },
   ],
 };
@@ -583,7 +583,7 @@ const C12 = {
     { t: 'rocks', x: 4, z: 11 }, { t: 'grass', x: 9, z: 10 }, { t: 'pine', x: 11, z: 0 }, { t: 'flowers', x: 12, z: 1 },
   ],
   lifts: [],
-  enemies: [{ type: 'saw', a: [5, 9], b: [10, 9], level: 14, speed: 1.3 }, { type: 'spike', a: [11, 10], b: [15, 10], level: 8, speed: 1.2 },
+  enemies: [{ type: 'saw', a: [3, 15], b: [12, 15], level: 1, speed: 1.3 }, { type: 'spike', a: [11, 10], b: [15, 10], level: 8, speed: 1.2 }, // 塔の一段目は1マス幅なので丸ノコは地面へ
     { type: 'spike', a: [0, 2], b: [0, 10], level: 8, speed: 1.0 }],
 };
 
