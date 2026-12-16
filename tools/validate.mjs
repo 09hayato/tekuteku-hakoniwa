@@ -16,6 +16,8 @@ for (const c of COURSES) {
   const lock = at('L')[0];
   const overs = new Map(); for (const o of c.over || []) { const k = o.x + ',' + o.z; if (!overs.has(k)) overs.set(k, []); overs.get(k).push(o); }
   const itemLv = (i) => i.l ?? lvl(i.x, i.z);
+  const DIR = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
+  const ramps = new Map(); for (const r of c.ramps || []) ramps.set(r.x + ',' + r.z, { d: DIR[r.d], rise: r.rise || 2 });
   const liftLv = new Map(), links = [];
   for (const l of c.lifts) {
     const lv = [l.level, l.level2 ?? l.level], cells = [l.a, l.b].map((p) => p[0] + ',' + p[1]);
@@ -34,7 +36,8 @@ for (const c of COURSES) {
       if (it.t === 'x' && !on) return []; if (it.t === 'X' && on) return [];
       if (it.t === 'P') return [lvl(x, z) + (on !== !!it.inv ? (it.up || 2) : 0)];
     }
-    const l = lvl(x, z); return l === null ? [] : [l];
+    const l = lvl(x, z); if (l === null) return [];
+    const rp = ramps.get(k); return rp ? [l, l + rp.rise] : [l];
   };
   const enter = (x, z, st, nl) => { // マスに入った時の変化（アイテムと同じ高さの時だけ）
     let { m, k, d } = st; let it = cellItem.get(x + ',' + z);
@@ -54,7 +57,11 @@ for (const c of COURSES) {
       if (sp.some((o) => o.bot <= l + 1 && o.top >= l + 2)) continue; // 空中の足場に体がぶつかる
       let cand = [...levelsOf(nx, nz, st), ...sp.map((o) => o.top)].filter((v) => v - l <= 1)
         .filter((v) => !sp.some((o) => o.top > v && o.bot < v + 2)); // 天井が低すぎる所には立てない
-      if (!liftLv.has(nx + ',' + nz) && cand.length) cand = [Math.max(...cand)]; // 落ちる時はいちばん上の床に着く
+      const rp = ramps.get(nx + ',' + nz);
+      if (rp && rp.d[0] === dx && rp.d[1] === dz) cand = cand.filter((v) => v === lvl(nx, nz));                 // 坂を下から
+      else if (rp && rp.d[0] === -dx && rp.d[1] === -dz) cand = cand.filter((v) => v === lvl(nx, nz) + rp.rise); // 坂を上から
+      else if (rp) cand = l >= lvl(nx, nz) + rp.rise - 1 ? [lvl(nx, nz) + rp.rise] : [];             // 坂の横からは高い方からだけ
+      else if (!liftLv.has(nx + ',' + nz) && cand.length) cand = [Math.max(...cand)]; // 落ちる時はいちばん上の床に着く
       for (const nl of cand) {
         const ns = enter(nx, nz, st, nl); const it0 = cellItem.get(nx + ',' + nz);
         const it = it0 && (it0.t !== 'W' || nl === itemLv(it0)) ? it0 : null;
@@ -65,6 +72,7 @@ for (const c of COURSES) {
       }
     }
     for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); out.push([bx, bz, bl, st, 0]); }
+    const rp = ramps.get(x + ',' + z); if (rp) { const b0 = lvl(x, z), nl = l === b0 ? b0 + rp.rise : b0; out.push([x, z, nl, enter(x, z, st, nl), 0]); } // 坂をのぼる・くだる
     return out;
   };
   const flood = (start) => { // 返り値: Map(状態キー -> {距離, スイッチ回数})

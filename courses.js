@@ -1,7 +1,7 @@
 // コースデータ。map の文字=高さ（36進数、1=0.5m）。'.'=何もない。座標は x=列, z=行。
 // 段差は半ブロック(1段)まで登れる。lifts: 横リフト(a≠b)・エレベーター(a=b, level→level2)
 function build(W, H) {
-  const a = Array.from({ length: H }, () => Array(W).fill('.')), over = [];
+  const a = Array.from({ length: H }, () => Array(W).fill('.')), over = [], ramps = [];
   const set = (x, z, l) => { a[z][x] = l.toString(36); };
   return {
     set,
@@ -13,51 +13,153 @@ function build(W, H) {
     clear(x0, z0, x1, z1) { for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) a[z][x] = '.'; },
     // 空中の足場（橋・トンネルの天井）。bot〜top（半段単位）。下のマスはそのまま通れる
     slab(x0, z0, x1, z1, bot, top) { for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) over.push({ x, z, bot, top }); },
-    over,
+    // 坂：(x,z) から d の向きへ rise 段（半段単位）のぼる。l は低い端の高さ
+    ramp(x, z, d, l, rise = 2) { set(x, z, l); ramps.push({ x, z, d, rise }); },
+    // 文字の高さマップ（36進数の1文字=高さ、'.'=水、' '=そのまま）を (x0,z0) から描く
+    rows(x0, z0, rs) { rs.forEach((r, dz) => [...r.replace(/ /g, '')].forEach((ch, dx) => { a[z0 + dz][x0 + dx] = ch; })); },
+    over, ramps,
     map: () => a.map((r) => r.join('')),
   };
 }
 
-const c1 = build(24, 24);
-c1.rect(1, 18, 6, 22, 2);        // 野原（スタート）
-c1.rect(7, 20, 15, 21, 2);       // 東への道
-c1.stairs(14, 19, 0, -1, 3, 9, 2); // 北へ高い階段 3〜11段
-c1.rect(11, 5, 18, 10, 12);      // 高台B（6m）
-c1.rect(16, 15, 18, 17, 6);      // 階段わきの小部屋（ジェム）
-c1.rect(1, 5, 6, 10, 12);        // 空中庭園（リフトで渡る）
-c1.rect(12, 0, 18, 2, 14);       // 塔の足元C
-c1.set(15, 4, 13); c1.set(15, 3, 13); // 橋（ボタンで出現）
-c1.stairs(19, 1, 1, 0, 15, 5);   // 東へのぼる階段
-c1.set(23, 2, 20); c1.set(23, 3, 20); c1.set(23, 4, 20);
-c1.rect(22, 5, 23, 6, 20);       // 頂上の部屋
+// ステージ1：ひだまり高原（14マス四方の立体箱庭）。坂・水路にかかるスイッチの橋・谷をわたるリフト
+// 高さ（半段）: 地面1・下段4(2m)・中段8(4m)・上段12(6m)・てっぺん16(8m)
+const c1 = build(14, 14);
+c1.rows(0, 0, [
+  'g g g c c c c 8 8 8 . . 8 8',
+  'g g g c c c c 8 8 8 . . 8 8',
+  'c c c c c c c 8 8 8 . . 8 8',
+  'c c c c c c c 8 8 8 4 4 4 4',
+  '8 8 8 8 8 8 8 8 8 8 4 4 4 4',
+  '8 8 8 8 8 8 8 8 8 8 4 4 4 4',
+  '8 8 8 8 8 8 8 8 8 8 4 4 4 4',
+  '. . 8 . . . . . . . 4 4 4 4',
+  '4 4 4 4 4 4 4 4 4 4 4 4 4 4',
+  '4 4 4 4 4 4 4 4 4 4 4 4 4 4',
+  '4 4 4 4 4 4 4 4 4 4 4 4 4 4',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '. . . . 1 1 1 1 1 1 1 1 1 1',
+  '. . . . 1 1 1 1 1 1 1 1 1 1',
+]);
+c1.ramp(13, 11, 'N', 1);               // 地面→下段（坂のあと半段）
+c1.ramp(2, 9, 'N', 4); c1.ramp(2, 8, 'N', 6); // 水路の手前で中段の高さまで
+c1.ramp(12, 9, 'W', 4); c1.set(11, 9, 6);     // スイッチののった小山
+c1.ramp(5, 5, 'N', 8); c1.ramp(5, 4, 'N', 10); // 中段→上段
+c1.ramp(4, 1, 'W', 12); c1.ramp(3, 1, 'W', 14); // 上段→てっぺん
+const C1 = {
+  id: 'c1', name: 'ひだまり高原', theme: 'grass', sky: ['#bfe6ff', '#f4fbff'], rim: 0,
+  hint: '坂をのぼって、ジャンプなしでてっぺんの旗へ。スイッチを踏むと水路に橋がかかる',
+  map: c1.map(), ramps: c1.ramps,
+  items: [
+    { t: 'S', x: 11, z: 12 }, { t: 'G', x: 1, z: 0 },
+    { t: 'B', x: 11, z: 9 }, { t: 'r', x: 2, z: 7 },
+    { t: 'K', x: 13, z: 0 }, { t: 'L', x: 5, z: 3 },
+    { t: 'c', x: 0, z: 4 }, { t: 'c', x: 13, z: 2 }, { t: 'c', x: 0, z: 2 },
+  ],
+  decor: [
+    { t: 'tree', x: 4, z: 13 }, { t: 'flowers', x: 6, z: 12 }, { t: 'grass', x: 9, z: 13 }, { t: 'flowers', x: 0, z: 11 },
+    { t: 'tree', x: 0, z: 8 }, { t: 'flowers', x: 7, z: 10 }, { t: 'grass', x: 10, z: 8 }, { t: 'rocks', x: 13, z: 7 }, { t: 'tree', x: 10, z: 3 },
+    { t: 'tree', x: 9, z: 6 }, { t: 'flowers', x: 1, z: 5 }, { t: 'grass', x: 7, z: 4 }, { t: 'flowers', x: 8, z: 2 },
+    { t: 'tree', x: 6, z: 0 }, { t: 'flowers', x: 2, z: 3 }, { t: 'grass', x: 6, z: 2 }, { t: 'flowers', x: 2, z: 0 },
+  ],
+  lifts: [{ a: [10, 1], b: [11, 1], level: 8, period: 5 }],
+  enemies: [{ type: 'spike', a: [4, 10], b: [9, 10], level: 4, speed: 1.4 }],
+};
 
-const c2 = build(26, 26);
-c2.rect(1, 21, 6, 24, 2);        // ふもと（スタート）
-c2.rect(7, 22, 12, 23, 2);
-c2.rect(14, 19, 18, 22, 12);     // 第1テラス（エレベーターで6m上）
-c2.stairs(15, 18, 0, -1, 13, 8, 2); // 北への階段 13〜20段
-c2.rect(17, 13, 19, 15, 17);     // 階段わきの小部屋（ジェム）
-c2.rect(12, 6, 19, 10, 21);      // 第2テラス
-c2.rect(2, 5, 6, 11, 21);        // 西の庭（リフトで渡る・ボタン）
-c2.set(16, 5, 21); c2.set(16, 4, 21); c2.set(16, 3, 21); // 橋
-c2.rect(13, 0, 17, 2, 22);       // 山頂の入口
-c2.set(18, 1, 22); c2.set(19, 1, 22); // ドア→エレベーター2
-c2.rect(21, 0, 24, 3, 32);       // 山頂（16m）
+// ステージ2：ゆきのからくり山（14マス四方）。山の中のほら穴・たて穴のエレベーター・高い谷にかかる橋
+// 高さ（半段）: 地面1・下段6(3m)・中段12(6m)・上段16(8m)・山頂20(10m)
+const c2 = build(14, 14);
+c2.rows(0, 0, [
+  'k k i i g k c c c c c . c c',
+  'k k g g g k c c c c c c c c',
+  'g g g g g k c c c c c . c c',
+  'g g g g g k c c c c c . a 6',
+  'k k 1 1 1 c c c c c c 6 8 6',
+  'c c 1 1 1 c c c c c c 6 6 6',
+  '6 6 6 1 6 6 6 6 6 6 6 6 6 6',
+  '6 6 6 1 6 6 6 6 6 6 6 6 6 6',
+  '6 6 6 1 6 6 6 6 6 6 6 6 6 6',
+  '1 1 1 1 1 1 1 1 1 3 6 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 . . . . 1 1',
+  '1 1 1 1 1 1 1 1 . . . . 1 1',
+]);
+c2.ramp(8, 9, 'E', 1); c2.ramp(9, 9, 'E', 3);                       // 地面→下段（がけにそった坂）
+c2.ramp(12, 5, 'N', 6); c2.ramp(12, 4, 'N', 8); c2.ramp(12, 3, 'N', 10); // 下段→東の見はり台
+c2.ramp(3, 1, 'N', 16); c2.ramp(2, 0, 'W', 18);                     // 上段→おどり場→山頂
+for (const [x, z, t] of [[3, 4, 20], [4, 4, 20], [2, 5, 12], [3, 5, 12], [4, 5, 12]]) c2.slab(x, z, x, z, 4, t); // ほら穴の天井（奥は岩のうね）
+for (let z = 6; z <= 8; z++) c2.slab(3, z, 3, z, 4, 6);             // ほら穴へのトンネル
+const C2 = {
+  id: 'c2', name: 'ゆきのからくり山', theme: 'snow', sky: ['#a9c8f0', '#eef4ff'], rim: 0,
+  hint: 'ほら穴のスイッチで、高い谷に橋がかかる。中段の穴からほら穴へもどれるよ',
+  map: c2.map(), ramps: c2.ramps, over: c2.over,
+  items: [
+    { t: 'S', x: 12, z: 11 }, { t: 'G', x: 0, z: 1 },
+    { t: 'B', x: 4, z: 5 }, { t: 'r', x: 11, z: 1 },
+    { t: 'K', x: 6, z: 0 }, { t: 'L', x: 1, z: 0 },
+    { t: 'c', x: 4, z: 4 }, { t: 'c', x: 13, z: 0 }, { t: 'c', x: 0, z: 5 },
+  ],
+  decor: [
+    { t: 'pine', x: 0, z: 13 }, { t: 'pine', x: 6, z: 12 }, { t: 'rocks', x: 13, z: 13 }, { t: 'flowers', x: 2, z: 11 }, { t: 'grass', x: 10, z: 10 },
+    { t: 'pine', x: 0, z: 6 }, { t: 'rocks', x: 6, z: 7 }, { t: 'pine', x: 9, z: 6 }, { t: 'grass', x: 13, z: 8 },
+    { t: 'pine', x: 10, z: 4 }, { t: 'rocks', x: 7, z: 4 }, { t: 'flowers', x: 8, z: 1 }, { t: 'pine', x: 5, z: 5 },
+    { t: 'flowers', x: 1, z: 2 }, { t: 'pine', x: 4, z: 3 }, { t: 'rocks', x: 13, z: 2 },
+  ],
+  lifts: [{ a: [2, 4], b: [2, 4], level: 1, level2: 16, period: 9 }],
+  enemies: [{ type: 'spike', a: [6, 2], b: [10, 2], level: 12, speed: 1.4 }],
+};
 
-const c3 = build(30, 28);
-c3.rect(1, 23, 5, 26, 2);          // ふもとの広場（スタート）
-c3.rect(6, 24, 13, 25, 2);         // 東への道（まん中はコンベアが逆流）
-c3.stairs(13, 23, 0, -1, 3, 8, 2); // 北への階段 3〜10段
-c3.rect(15, 19, 17, 21, 6);        // 階段わきの小部屋（ジェム）
-c3.rect(10, 10, 17, 15, 11);       // 第1高台
-c3.stairs(9, 13, -1, 0, 10, 7, 2, -1); // 西へくだる階段（10→4段）
-c3.rect(1, 12, 3, 16, 4);          // 西の庭（ボタン・ジェム）
-c3.rect(13, 7, 13, 9, 11);         // 北へのコンベア通路
-c3.rect(9, 1, 18, 5, 21);          // 第2高台（10m）
-c3.set(19, 3, 21); c3.set(20, 3, 21); c3.set(21, 3, 21); // 橋
-c3.rect(22, 1, 24, 5, 22);         // 東の塔
-c3.set(25, 3, 22); c3.set(26, 3, 22); // ドア→エレベーター2
-c3.rect(28, 1, 29, 5, 34);         // 山頂（17m）
+// ステージ3：ゆうやけ工房（14マス四方）。吹きぬけの上で2本のベルトコンベア橋が十字に重なる
+// 高さ（半段）: 地面1・下段6(3m)・中段12(6m)・塔18(9m)
+const c3 = build(14, 14);
+c3.rows(0, 0, [
+  'i i i i i c c c c c c c c c',
+  'i i i i c c c c c c c c c c',
+  'i i i i i c c c c c c c c c',
+  'c c c c c c c c c c c c c c',
+  'c c c c c c c c c c c c c c',
+  '6 a 6 6 6 1 1 1 1 6 6 6 6 6',
+  '6 8 6 6 6 1 1 1 1 6 6 6 6 6',
+  '6 6 6 6 6 1 1 1 1 6 6 6 6 6',
+  '6 6 6 6 6 1 1 1 1 6 6 6 6 6',
+  '6 6 6 6 6 c 1 c c 6 6 6 6 6',
+  '6 6 6 6 6 c 1 c c 6 6 6 6 6',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '. . . . 1 1 1 1 1 1 1 1 1 1',
+  '. . . . 1 1 1 1 1 1 1 1 1 1',
+]);
+c3.ramp(1, 7, 'N', 6); c3.ramp(1, 6, 'N', 8); c3.ramp(1, 5, 'N', 10); // 西の坂（下段→中段）
+for (let x = 5; x <= 8; x++) c3.slab(x, 6, x, 6, 4, 6);    // 下段の高さのコンベア橋（東西）
+for (let z = 5; z <= 8; z++) c3.slab(6, z, 6, z, 10, 12);  // 中段の高さの橋（南北）。下の橋と十字に重なる
+c3.slab(6, 9, 6, 10, 4, 12);                               // 見はり塔の下のトンネル
+const C3 = {
+  id: 'c3', name: 'ゆうやけ工房', theme: 'grass', sky: ['#ffb27e', '#ffe6c4'], rim: 0,
+  hint: 'コンベアは逆向きに流れる。ノコギリのすきをついて、橋の上下を行き来しよう',
+  map: c3.map(), ramps: c3.ramps, over: c3.over,
+  items: [
+    { t: 'S', x: 9, z: 12 }, { t: 'G', x: 1, z: 1 },
+    { t: 'K', x: 8, z: 10 }, { t: 'L', x: 5, z: 1 },
+    { t: 'c', x: 5, z: 5 }, { t: 'c', x: 5, z: 10 }, { t: 'c', x: 13, z: 0 },
+    ...[5, 6, 7, 8].map((x) => ({ t: 'V', x, z: 6, d: 'E', l: 6 })),
+    { t: 'V', x: 6, z: 7, d: 'S', l: 12 }, { t: 'V', x: 6, z: 8, d: 'S', l: 12 },
+  ],
+  decor: [
+    { t: 'tree', x: 4, z: 13 }, { t: 'barrel', x: 12, z: 11 }, { t: 'flowers', x: 7, z: 12 }, { t: 'crate', x: 13, z: 13 },
+    { t: 'tree', x: 0, z: 10 }, { t: 'barrel', x: 3, z: 8 }, { t: 'flowers', x: 2, z: 9 }, { t: 'crate', x: 0, z: 5 },
+    { t: 'tree', x: 13, z: 9 }, { t: 'barrel', x: 11, z: 6 }, { t: 'grass', x: 12, z: 8 },
+    { t: 'crate', x: 10, z: 0 }, { t: 'barrel', x: 8, z: 2 }, { t: 'tree', x: 12, z: 3 }, { t: 'flowers', x: 2, z: 3 },
+    { t: 'flowers', x: 7, z: 9 }, { t: 'tree', x: 3, z: 0 },
+  ],
+  lifts: [
+    { a: [8, 8], b: [8, 8], level: 1, level2: 6, period: 6 },
+    { a: [4, 1], b: [4, 1], level: 12, level2: 18, period: 7 },
+  ],
+  enemies: [
+    { type: 'saw', a: [6, 5], b: [6, 8], level: 12, speed: 1.2 },
+    { type: 'saw', a: [9, 3], b: [13, 3], level: 12, speed: 1.6 },
+  ],
+};
 
 // 文字の絵からマスと仕掛けを置く。legend: 文字 -> { l: 高さ, item: {...} }（' '=何も置かない）
 function paint(g, x0, z0, rows, legend, items, alt) {
@@ -70,56 +172,57 @@ function paint(g, x0, z0, rows, legend, items, alt) {
   }));
 }
 
-const c4 = build(24, 24), c4i = [], c4alt = [];
-// 地上の迷路（壁は1m、のぼれない）：赤スイッチ（踏むたびに切替）。x=ONで開く扉、X=ONで閉まる扉
-paint(c4, 0, 13, [
-  '#################',
-  '#K....#c#.......#',
-  '#.##.##.#.#####.#',
-  '#....#..#.#...#..',
-  '#.##...##.#.#.###',
-  '#....#..#...#...#',
-  '#x###########X###',
-  '#...#.....#.....#',
-  '#.#.#.###.#.###.#',
-  '#S#...#A....#...#',
-  '#################',
-], {
-  '#': { l: 4, alt: true }, '.': { l: 2 }, S: { l: 2, item: { t: 'S' } }, K: { l: 2, item: { t: 'K' } }, c: { l: 2, item: { t: 'c' } },
-  A: { l: 2, item: { t: 'B', g: 'a', tog: true } }, x: { l: 2, item: { t: 'x', g: 'a' } }, X: { l: 2, item: { t: 'X', g: 'a' } },
-}, c4i, c4alt);
-c4.stairs(17, 16, 1, 0, 3, 6);    // 迷路の出口から東の高台へ
-// 東の高台（4m）：青スイッチ。エレベーター乗り場は青ONで開く扉の奥、ジェムは青ONで閉まる扉の奥
-paint(c4, 18, 8, [
-  '#...X.',
-  'by....',
-  '#.....',
-  '......',
-  '.vvvv.',
-  '...Q..',
-  '......',
-  '......',
-], {
-  '#': { l: 12, alt: true }, '.': { l: 8 }, b: { l: 8 }, y: { l: 8, item: { t: 'x', g: 'b' } }, X: { l: 8, item: { t: 'X', g: 'b' } },
-  Q: { l: 8, item: { t: 'B', g: 'b', tog: true } }, v: { l: 8, item: { t: 'V', d: 'N' } },
-}, c4i, c4alt);
-c4.set(23, 8, 8); c4i.push({ t: 'c', x: 23, z: 8 }); c4.set(23, 9, 12); c4alt.push('23,9'); // ジェムの小部屋
-// 中央の塔の上（7m）：黄スイッチ。x=ONで開く、X=ONで閉まる、r=ONで出る橋
-paint(c4, 10, 3, [
-  '...x...',
-  '...#...',
-  '####Xr#',
-  '.......',
-  '.#####.',
-  '.C...#.',
-  '#####..',
-], {
-  '#': { l: 18, alt: true }, '.': { l: 14 }, x: { l: 14, item: { t: 'x', g: 'c' } }, X: { l: 14, item: { t: 'X', g: 'c' } },
-  r: { l: 14, item: { t: 'r', g: 'c' } }, C: { l: 14, item: { t: 'B', g: 'c', tog: true } },
-}, c4i, c4alt);
-c4.set(9, 3, 14); c4.set(8, 3, 14); c4i.push({ t: 'L', x: 9, z: 3 }); // ドア→エレベーター2
-c4.rect(2, 1, 6, 5, 22);           // 頂上（11m）
-c4i.push({ t: 'G', x: 3, z: 3 }, { t: 'c', x: 2, z: 1 });
+// ステージ4：からくり迷宮庭園（14マス四方）。池の上で、色スイッチで出る橋と動かない空の橋が重なる。
+// 赤・青のスイッチは踏むたびに切りかわり、扉（x=ONで開く／X=ONで閉まる）と橋が連動する
+// 高さ（半段）: 地面1・下の庭4(2m)・上の庭10(5m)・塔16(8m)・てっぺん20(10m)
+const c4 = build(14, 14);
+c4.rows(0, 0, [
+  'k k g g g a a a a e a a a a',
+  'k k i g g e e a a e a a a a',
+  'g g g g g d a a a a a a a a',
+  'g g g g g e e a a e a a a a',
+  'g g g g g a a a a e a a a a',
+  '4 4 4 4 4 . . . . 4 4 4 4 4',
+  '4 4 4 4 4 4 4 4 4 4 4 4 4 4',
+  '4 4 4 4 4 . . . . 4 4 4 4 4',
+  '4 4 4 4 4 . . . . 4 4 4 4 4',
+  '1 1 1 1 1 a a a a a 7 4 4 4',
+  '1 1 1 1 1 a a a a 4 4 4 4 4',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '. . . 1 1 1 1 1 1 1 1 1 1 1',
+  '. . . 1 1 1 1 1 1 1 1 1 1 1',
+]);
+c4.ramp(3, 9, 'N', 1, 3);                                 // 地面→下の庭
+c4.ramp(11, 9, 'W', 4, 3); c4.ramp(10, 9, 'W', 7, 3);     // 東の庭→門の前
+c4.ramp(6, 2, 'W', 10, 3); c4.ramp(5, 2, 'W', 13, 3);     // 上の庭→塔（両わきは岩の壁）
+c4.ramp(3, 1, 'W', 16); c4.ramp(2, 1, 'W', 18);           // 塔→てっぺん
+for (let z = 5; z <= 8; z++) c4.slab(7, z, 7, z, 8, 10);  // 池の上の空の橋（下を赤い橋がくぐる）
+const C4 = {
+  id: 'c4', name: 'からくり迷宮庭園', theme: 'grass', sky: ['#9fb4ff', '#ffe1f0'], rim: 0,
+  hint: '赤と青のスイッチは踏むたびに切りかわる。どの扉と橋が動くか、上下の庭を行き来してたしかめよう',
+  map: c4.map(), ramps: c4.ramps, over: c4.over,
+  alt: ['5,1', '6,1', '5,3', '6,3', '9,0', '9,1', '9,3', '9,4'],
+  items: [
+    { t: 'S', x: 1, z: 11 }, { t: 'G', x: 0, z: 0 },
+    { t: 'B', g: 'a', tog: true, x: 0, z: 6 }, ...[5, 6, 7, 8].map((x) => ({ t: 'r', g: 'a', x, z: 6 })),
+    { t: 'B', g: 'b', tog: true, x: 13, z: 5 }, { t: 'x', g: 'b', x: 9, z: 9 },
+    { t: 'B', g: 'a', tog: true, x: 5, z: 4 }, { t: 'B', g: 'b', tog: true, x: 8, z: 0 },
+    { t: 'X', g: 'b', x: 9, z: 2 }, { t: 'X', g: 'a', x: 7, z: 2 },
+    { t: 'K', x: 13, z: 0 }, { t: 'L', x: 4, z: 2 },
+    { t: 'c', x: 13, z: 4 }, { t: 'c', x: 5, z: 9 }, { t: 'c', x: 0, z: 3 },
+    { t: 'V', x: 7, z: 7, d: 'S', l: 10 }, { t: 'V', x: 7, z: 8, d: 'S', l: 10 },
+  ],
+  decor: [
+    { t: 'tree', x: 4, z: 13 }, { t: 'flowers', x: 6, z: 12 }, { t: 'grass', x: 10, z: 13 }, { t: 'tree', x: 13, z: 11 }, { t: 'flowers', x: 0, z: 10 },
+    { t: 'tree', x: 0, z: 8 }, { t: 'flowers', x: 2, z: 5 }, { t: 'hedge', x: 4, z: 8 },
+    { t: 'tree', x: 13, z: 8 }, { t: 'flowers', x: 11, z: 6 }, { t: 'hedge', x: 9, z: 5 },
+    { t: 'flowers', x: 8, z: 10 }, { t: 'grass', x: 6, z: 10 },
+    { t: 'tree', x: 11, z: 3 }, { t: 'flowers', x: 12, z: 1 }, { t: 'flowers', x: 6, z: 0 }, { t: 'grass', x: 8, z: 4 },
+    { t: 'tree', x: 1, z: 4 }, { t: 'flowers', x: 3, z: 3 }, { t: 'flowers', x: 1, z: 0 },
+  ],
+  lifts: [],
+  enemies: [{ type: 'spike', a: [9, 7], b: [13, 7], level: 4, speed: 1.4 }, { type: 'saw', a: [10, 1], b: [10, 4], level: 10, speed: 1.2 }],
+};
 
 // ステージ5：ゆきの昇降とりで（14マス四方の立体箱庭）。トンネル・中庭・かくれ階段・空の橋
 // 高さ（半段）: 地面1・中段6(3m)・上段12(6m)・塔18(9m)
@@ -170,108 +273,10 @@ c6i.push(
 );
 
 export const COURSES = [
-  {
-    id: 'c1', name: 'ひだまり高原', theme: 'grass', sky: ['#bfe6ff', '#f4fbff'],
-    map: c1.map(),
-    items: [
-      { t: 'S', x: 2, z: 21 }, { t: 'G', x: 22, z: 6 },
-      { t: 'c', x: 18, z: 16 }, { t: 'c', x: 2, z: 6 }, { t: 'c', x: 23, z: 5 },
-      { t: 'K', x: 18, z: 5 }, { t: 'L', x: 23, z: 4 },
-      { t: 'B', x: 3, z: 9 }, { t: 'r', x: 15, z: 4 }, { t: 'r', x: 15, z: 3 },
-    ],
-    decor: [
-      { t: 'tree', x: 1, z: 18 }, { t: 'tree', x: 6, z: 18 }, { t: 'tree', x: 1, z: 22 }, { t: 'rocks', x: 6, z: 22 },
-      { t: 'flowers', x: 4, z: 19 }, { t: 'flowers', x: 5, z: 21 }, { t: 'sign', x: 3, z: 21 },
-      { t: 'grass', x: 8, z: 20 }, { t: 'grass', x: 10, z: 21 }, { t: 'flowers', x: 12, z: 20 },
-      { t: 'tree', x: 1, z: 5 }, { t: 'tree', x: 5, z: 5 }, { t: 'tree', x: 1, z: 10 }, { t: 'rocks', x: 6, z: 10 },
-      { t: 'flowers', x: 4, z: 7 }, { t: 'flowers', x: 2, z: 9 }, { t: 'grass', x: 5, z: 8 },
-      { t: 'tree', x: 11, z: 5 }, { t: 'tree', x: 18, z: 10 }, { t: 'rocks', x: 11, z: 10 }, { t: 'flowers', x: 13, z: 9 },
-      { t: 'tree', x: 12, z: 0 }, { t: 'flowers', x: 14, z: 2 }, { t: 'rocks', x: 18, z: 0 },
-      { t: 'flowers', x: 22, z: 5 }, { t: 'grass', x: 23, z: 6 }, { t: 'tree', x: 18, z: 17 },
-    ],
-    lifts: [{ a: [7, 8], b: [10, 8], level: 12, period: 6 }],
-    enemies: [
-      { type: 'spike', a: [11, 7], b: [18, 7], level: 12, speed: 1.8 },
-      { type: 'spike', a: [17, 0], b: [17, 2], level: 14, speed: 1.4 },
-    ],
-  },
-  {
-    id: 'c2', name: 'ゆきのからくり山', theme: 'snow', sky: ['#a9c8f0', '#eef4ff'],
-    map: c2.map(),
-    items: [
-      { t: 'S', x: 2, z: 23 }, { t: 'G', x: 23, z: 1 },
-      { t: 'c', x: 19, z: 14 }, { t: 'c', x: 3, z: 6 }, { t: 'c', x: 24, z: 3 },
-      { t: 'K', x: 18, z: 19 }, { t: 'L', x: 18, z: 1 },
-      { t: 'B', x: 3, z: 9 }, { t: 'r', x: 16, z: 5 }, { t: 'r', x: 16, z: 4 }, { t: 'r', x: 16, z: 3 },
-    ],
-    decor: [
-      { t: 'pine', x: 1, z: 21 }, { t: 'pine', x: 1, z: 24 }, { t: 'pine', x: 6, z: 24 }, { t: 'rocks', x: 4, z: 22 }, { t: 'sign', x: 3, z: 22 },
-      { t: 'pine', x: 18, z: 22 }, { t: 'pine', x: 14, z: 19 }, { t: 'rocks', x: 18, z: 21 },
-      { t: 'pine', x: 12, z: 6 }, { t: 'pine', x: 19, z: 10 }, { t: 'pine', x: 12, z: 10 }, { t: 'rocks', x: 19, z: 6 },
-      { t: 'pine', x: 2, z: 5 }, { t: 'pine', x: 6, z: 5 }, { t: 'pine', x: 2, z: 11 }, { t: 'tree', x: 6, z: 11 }, { t: 'rocks', x: 4, z: 7 },
-      { t: 'pine', x: 13, z: 0 }, { t: 'pine', x: 17, z: 0 }, { t: 'rocks', x: 13, z: 2 },
-      { t: 'pine', x: 21, z: 3 }, { t: 'pine', x: 24, z: 0 }, { t: 'rocks', x: 19, z: 15 }, { t: 'pine', x: 17, z: 13 },
-    ],
-    lifts: [
-      { a: [13, 22], b: [13, 22], level: 2, level2: 12, period: 8 },
-      { a: [11, 8], b: [7, 8], level: 21, period: 7 },
-      { a: [20, 1], b: [20, 1], level: 22, level2: 32, period: 8 },
-    ],
-    enemies: [
-      { type: 'spike', a: [14, 20], b: [18, 20], level: 12, speed: 1.8 },
-      { type: 'spike', a: [13, 7], b: [19, 7], level: 21, speed: 1.8 },
-    ],
-  },
-  {
-    id: 'c3', name: 'ゆうやけ工房', theme: 'grass', sky: ['#ffb27e', '#ffe6c4'],
-    hint: 'ベルトコンベアは逆流する。ノコギリの動きをよく見て、てっぺんをめざそう',
-    map: c3.map(),
-    items: [
-      { t: 'S', x: 2, z: 25 }, { t: 'G', x: 29, z: 3 },
-      { t: 'c', x: 17, z: 20 }, { t: 'c', x: 1, z: 14 }, { t: 'c', x: 29, z: 1 },
-      { t: 'K', x: 17, z: 1 }, { t: 'L', x: 25, z: 3 },
-      { t: 'B', x: 1, z: 12 }, { t: 'r', x: 19, z: 3 }, { t: 'r', x: 20, z: 3 }, { t: 'r', x: 21, z: 3 },
-      { t: 'V', x: 9, z: 24, d: 'W' }, { t: 'V', x: 10, z: 24, d: 'W' }, { t: 'V', x: 11, z: 24, d: 'W' },
-      { t: 'V', x: 9, z: 25, d: 'W' }, { t: 'V', x: 10, z: 25, d: 'W' }, { t: 'V', x: 11, z: 25, d: 'W' },
-      { t: 'V', x: 13, z: 9, d: 'S' }, { t: 'V', x: 13, z: 8, d: 'S' }, { t: 'V', x: 13, z: 7, d: 'S' },
-    ],
-    decor: [
-      { t: 'tree', x: 1, z: 23 }, { t: 'tree', x: 5, z: 26 }, { t: 'flowers', x: 3, z: 24 }, { t: 'sign', x: 3, z: 25 },
-      { t: 'rocks', x: 7, z: 24 }, { t: 'grass', x: 8, z: 25 }, { t: 'flowers', x: 12, z: 24 },
-      { t: 'tree', x: 17, z: 21 }, { t: 'flowers', x: 16, z: 20 },
-      { t: 'tree', x: 10, z: 10 }, { t: 'tree', x: 17, z: 10 }, { t: 'rocks', x: 17, z: 15 }, { t: 'flowers', x: 11, z: 14 }, { t: 'grass', x: 15, z: 12 },
-      { t: 'tree', x: 1, z: 16 }, { t: 'tree', x: 3, z: 16 }, { t: 'flowers', x: 2, z: 14 }, { t: 'flowers', x: 2, z: 13 }, { t: 'rocks', x: 1, z: 15 },
-      { t: 'tree', x: 9, z: 1 }, { t: 'tree', x: 18, z: 5 }, { t: 'rocks', x: 9, z: 5 }, { t: 'flowers', x: 12, z: 2 },
-      { t: 'tree', x: 22, z: 1 }, { t: 'rocks', x: 24, z: 5 }, { t: 'tree', x: 22, z: 5 }, { t: 'flowers', x: 28, z: 5 }, { t: 'grass', x: 29, z: 4 },
-    ],
-    lifts: [
-      { a: [13, 6], b: [13, 6], level: 11, level2: 21, period: 9 },
-      { a: [27, 3], b: [27, 3], level: 22, level2: 34, period: 9 },
-    ],
-    enemies: [
-      { type: 'saw', a: [10, 12], b: [17, 12], level: 11, speed: 2.0 },
-      { type: 'saw', a: [10, 3], b: [18, 3], level: 21, speed: 2.1 },
-    ],
-  },
-  {
-    id: 'c4', name: 'からくり迷宮庭園', theme: 'grass', sky: ['#9fb4ff', '#ffe1f0'],
-    hint: '色のスイッチは踏むたびに切りかわる。扉や橋がどう変わるか見ながら進もう',
-    map: c4.map(),
-    items: c4i, alt: c4alt,
-    decor: [
-      { t: 'tree', x: 0, z: 13 }, { t: 'tree', x: 16, z: 13 }, { t: 'tree', x: 0, z: 23 }, { t: 'tree', x: 16, z: 23 }, { t: 'tree', x: 6, z: 13 },
-      { t: 'flowers', x: 2, z: 22 }, { t: 'flowers', x: 5, z: 14 }, { t: 'grass', x: 13, z: 14 }, { t: 'flowers', x: 9, z: 20 },
-      { t: 'pine', x: 18, z: 15 }, { t: 'flowers', x: 20, z: 14 }, { t: 'grass', x: 23, z: 11 },
-      { t: 'flowers', x: 4, z: 2 }, { t: 'grass', x: 6, z: 5 }, { t: 'tree', x: 6, z: 1 },
-    ],
-    lifts: [
-      { a: [17, 9], b: [17, 9], level: 8, level2: 14, period: 7 },
-      { a: [7, 3], b: [7, 3], level: 14, level2: 22, period: 8 },
-    ],
-    enemies: [
-      { type: 'saw', a: [19, 10], b: [23, 10], level: 8, speed: 1.8 },
-    ],
-  },
+  C1,
+  C2,
+  C3,
+  C4,
   {
     id: 'c5', name: 'ゆきの昇降とりで', theme: 'snow', sky: ['#8fb3e8', '#f1f6ff'], rim: 0,
     hint: 'トンネルの奥、裏側の階段、橋の下。カメラを回して箱庭のすみずみを見てみよう',

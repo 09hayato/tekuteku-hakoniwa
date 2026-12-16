@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216h';
+const VERSION = '20261216i';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -183,6 +183,44 @@ function disposeCourse() {
   C = null;
 }
 
+// 坂のくさび形。上面は草（雪）ブロックの上面の色、側面は土の色（Kenney の colormap から同じ色を拾う）
+const paletteUV = {};
+function blockUVs(name) {
+  if (paletteUV[name]) return paletteUV[name];
+  let top = null, side = null, mat = null;
+  models[name].traverse((o) => {
+    if (!o.isMesh || top) return;
+    const n = o.geometry.attributes.normal, uv = o.geometry.attributes.uv, pz = o.geometry.attributes.position;
+    let bestY = -1e9, lowY = 1e9;
+    for (let i = 0; i < n.count; i++) {
+      if (n.getY(i) > 0.95 && pz.getY(i) > bestY) { bestY = pz.getY(i); top = [uv.getX(i), uv.getY(i)]; }
+      if (Math.abs(n.getX(i)) > 0.95 && pz.getY(i) < lowY) { lowY = pz.getY(i); side = [uv.getX(i), uv.getY(i)]; }
+    }
+    mat = o.material;
+  });
+  return (paletteUV[name] = { top, side, mat });
+}
+function buildRamps(def, th) {
+  const { top, side, mat } = blockUVs(th.block);
+  const pos = [], uv = [], nor = [];
+  const tri = (a, b, c, u) => { for (const p of [a, b, c]) { pos.push(...p); uv.push(...u); } };
+  for (const r of def.ramps) {
+    const [dx, dz] = DIRS[r.d], base = parseInt(def.map[r.z][r.x], 36) * 0.5, rise = (r.rise || 2) * 0.5;
+    // ローカル：u=のぼる向き(-0.5→0.5)、v=横(-0.5→0.5)
+    const P = (u, v, y) => [r.x + u * dx - v * dz, y, r.z + u * dz + v * dx];
+    const l0 = P(-0.5, -0.5, base), l1 = P(-0.5, 0.5, base), h0 = P(0.5, -0.5, base + rise), h1 = P(0.5, 0.5, base + rise);
+    const b0 = P(0.5, -0.5, base), b1 = P(0.5, 0.5, base);
+    tri(l0, h1, h0, top); tri(l0, l1, h1, top);        // 上面
+    tri(l0, h0, b0, side); tri(l1, b1, h1, side);      // 横の三角
+    tri(b0, h0, h1, side); tri(b0, h1, b1, side);      // うしろ
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat); m.frustumCulled = false;
+  return m;
+}
 function buildCourse(def) {
   disposeCourse();
   const th = THEME[def.theme];
@@ -195,6 +233,8 @@ function buildCourse(def) {
   }
   // 空中の足場（橋・アーチ・トンネルの天井）：同じマスの上に別の床。bot〜top（半段単位）
   for (const o of def.over || []) cells[o.z * W + o.x].over.push({ bot: o.bot * 0.5, top: o.top * 0.5 });
+  // 坂：d の向きに rise 段（半段単位）のぼる。マスの低い端が map の高さ
+  for (const r of def.ramps || []) { const [dx, dz] = DIRS[r.d]; cells[r.z * W + r.x].slope = { dx, dz, rise: (r.rise || 2) * 0.5 }; }
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
@@ -228,6 +268,7 @@ function buildCourse(def) {
     place(name, d.x, topOf(d.x, d.z), d.z, rnd(d.x, d.z) * Math.PI * 2, d.t === 'tree' || d.t === 'pine' ? 1 : 1.3);
     if (BLOCKING.has(d.t)) cellAt(d.x, d.z).blocked = true;
   }
+  if (def.ramps && def.ramps.length) group.add(buildRamps(def, th));
   const cliffs = buildCliffs(def, def.theme, (x, z) => isBridge.has(x + ',' + z));
   group.add(cliffs); st.cliffs = cliffs;
   for (const [name, mats] of Object.entries(buckets)) {
@@ -325,6 +366,10 @@ function sample(px, pz, y) {
   const c = C.cellAt(cx, cz);
   let h = -Infinity;
   if (c && !c.hidden) h = c.blocked ? Infinity : c.h;
+  if (c && c.slope && !c.blocked && !c.hidden) { // 坂：マスの中の位置で高さが変わる
+    const t = Math.min(1, Math.max(0, (px - cx) * c.slope.dx + (pz - cz) * c.slope.dz + 0.5));
+    h = c.h + t * c.slope.rise;
+  }
   if (c && c.over.length && h <= y + STEP) for (const o of c.over) { // 空中の足場：足もとなら床、体にかかれば壁、頭より上なら無視
     if (o.top <= y + STEP) h = Math.max(h, o.top);
     else if (o.bot < y + HEAD) return Infinity;
@@ -703,4 +748,4 @@ loadModels().then(() => {
   buildCourse(COURSES[0]); P.safe = null; respawn(true); cam.zoom = 1.0;
   requestAnimationFrame(frame);
 }).catch((e) => { $('ovLoad').firstChild.textContent = 'よみこみに失敗しました: ' + e; });
-window.__game = { P, cam, get C() { return C; }, startCourse, COURSES, update, clearCourse, get mode() { return mode; }, keys };
+window.__game = { sample: (x, z, y) => sample(x, z, y), P, cam, get C() { return C; }, startCourse, COURSES, update, clearCourse, get mode() { return mode; }, keys };
