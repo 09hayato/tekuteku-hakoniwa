@@ -29,6 +29,9 @@ scene.add(sun);
 
 // ---------- 読み込み ----------
 const models = {};
+const BODY_GEO = new THREE.BoxGeometry(0.98, 1, 0.98);
+const bodyMats = {};
+const bodyMat = (t) => bodyMats[t] || (bodyMats[t] = new THREE.MeshLambertMaterial({ color: 0xc9805a }));
 const matCache = new Map();
 function toLambert(m) {
   if (!matCache.has(m)) matCache.set(m, new THREE.MeshLambertMaterial({ map: m.map, side: THREE.DoubleSide }));
@@ -70,6 +73,10 @@ function makeHero() {
   return root;
 }
 const hero = makeHero();
+// 壁にかくれた時のシルエット（奥にある時だけ半透明で重ねて描く）
+const ghost = makeHero();
+const ghostMat = new THREE.MeshBasicMaterial({ color: 0x3b2a1a, transparent: true, opacity: 0.45, depthFunc: THREE.GreaterDepth, depthWrite: false });
+ghost.traverse((o) => { if (o.isMesh) { o.material = ghostMat; o.renderOrder = 10; } });
 const blob = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
 blob.rotation.x = -Math.PI / 2;
 
@@ -108,7 +115,7 @@ function buildCourse(def) {
   const cells = [];
   for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
     const ch = def.map[z][x];
-    cells.push({ h: ch === '.' ? -Infinity : +ch * 0.5, hidden: false, blocked: false });
+    cells.push({ h: ch === '.' ? -Infinity : parseInt(ch, 36) * 0.5, hidden: false, blocked: false });
   }
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
@@ -116,7 +123,7 @@ function buildCourse(def) {
     time: 0, things: [], bridges: [], lifts: [], enemies: [], lock: null, button: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
-  const buckets = {};
+  const buckets = {}, bodies = [];
   const place = (name, x, y, z, ry = 0, s = 1) => {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(s, s, s));
@@ -126,18 +133,24 @@ function buildCourse(def) {
   for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
     const h = cells[z * W + x].h;
     if (h === -Infinity || isBridge.has(x + ',' + z)) continue;
-    const n = Math.round(h * 2), full = Math.floor(n / 2);
+    const n = Math.round(h * 2);
     const lowest = Math.min(topOf(x + 1, z), topOf(x - 1, z), topOf(x, z + 1), topOf(x, z - 1));
-    for (let i = 0; i < full; i++) {            // 外から見える段だけ置く
-      if (i === full - 1 && n % 2 === 0 || lowest < i + 1) place(th.block, x, i, z, 0);
-    }
-    if (n % 2) place(th.low, x, full, z, 0);
+    // 最上段だけ本物のブロック、その下の土台は色つきの箱1個にして三角形を減らす
+    const y0 = n % 2 ? (n - 1) / 2 : n / 2 - 1;
+    if (n % 2) place(th.low, x, y0, z, 0); else place(th.block, x, y0, z, 0);
+    if (y0 > 0 && lowest < y0 + 0.5) bodies.push([x, y0, z]);
   }
   const rnd = (x, z) => { const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return v - Math.floor(v); };
   for (const d of def.decor) {
     const name = th[d.t] || d.t;
     place(name, d.x, topOf(d.x, d.z), d.z, rnd(d.x, d.z) * Math.PI * 2, d.t === 'tree' || d.t === 'pine' ? 1 : 1.3);
     if (BLOCKING.has(d.t)) cellAt(d.x, d.z).blocked = true;
+  }
+  if (bodies.length) {
+    const im = new THREE.InstancedMesh(BODY_GEO, bodyMat(def.theme), bodies.length);
+    const m = new THREE.Matrix4();
+    bodies.forEach(([x, y0, z], i) => { m.compose(new THREE.Vector3(x, y0 / 2, z), new THREE.Quaternion(), new THREE.Vector3(1, y0 + 0.02, 1)); im.setMatrixAt(i, m); });
+    im.frustumCulled = false; group.add(im);
   }
   for (const [name, mats] of Object.entries(buckets)) {
     models[name].traverse((o) => {
@@ -177,7 +190,8 @@ function buildCourse(def) {
   }
   for (const l of def.lifts) {
     const o = add('block-moving', 1); group.add(o);
-    st.lifts.push({ o, a: l.a, b: l.b, top: l.level * 0.5, period: l.period, x: l.a[0], z: l.a[1], dx: 0, dz: 0 });
+    st.lifts.push({ o, a: l.a, b: l.b, la: l.level * 0.5, lb: (l.level2 ?? l.level) * 0.5, top: l.level * 0.5, period: l.period,
+      x: l.a[0], z: l.a[1], dx: 0, dz: 0, o2: null });
   }
   for (const e of def.enemies) {
     const o = add('spike-block', 1);
@@ -187,7 +201,7 @@ function buildCourse(def) {
   st.center = new THREE.Vector3((W - 1) / 2, 1, (H - 1) / 2);
   st.size = Math.max(W, H);
   C = st;
-  group.add(hero, blob);
+  group.add(hero, blob, ghost);
   return st;
 }
 
@@ -203,7 +217,7 @@ function sample(px, pz) {
   }
   return h;
 }
-const P = { x: 0, y: 0, z: 0, vy: 0, face: 0, lift: null, walk: 0, grounded: true };
+const P = { x: 0, y: 0, z: 0, vy: 0, face: 0, lift: null, walk: 0, grounded: true, safe: null, inv: 0, safeT: 0 };
 function groundAt(x, z, y) {
   let g = -Infinity, lift = null;
   for (const [dx, dz] of COR) {
@@ -217,8 +231,9 @@ function groundAt(x, z, y) {
 }
 const canStand = (x, z, y) => COR.every(([dx, dz]) => sample(x + dx, z + dz) <= y + STEP);
 
-function respawn() {
-  P.x = C.start.x; P.z = C.start.z; P.y = C.start.y; P.vy = 0; P.lift = null;
+function respawn(toStart = false) {
+  const s = (!toStart && P.safe) ? P.safe : C.start;
+  P.x = s.x; P.z = s.z; P.y = s.y; P.vy = 0; P.lift = null; P.inv = 1.2;
 }
 
 // ---------- 入力 ----------
@@ -255,7 +270,7 @@ canvas.addEventListener('pointermove', (e) => {
     const others = [...drag.values()].filter((o) => !o.stick);
     if (others.length === 2) {
       const dist = Math.hypot(others[0].x - others[1].x, others[0].y - others[1].y);
-      cam.zoom = Math.min(1.5, Math.max(0.45, cam.zoom * pinch0 / dist)); pinch0 = dist;
+      cam.zoom = Math.min(3, Math.max(0.4, cam.zoom * pinch0 / dist)); pinch0 = dist;
     } else {
       cam.yaw -= dx * 0.008; cam.tyaw = cam.yaw;
       cam.pitch = Math.min(1.3, Math.max(0.55, cam.pitch + dy * 0.005));
@@ -268,7 +283,7 @@ const endPtr = (e) => {
   drag.delete(e.pointerId);
 };
 canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
-canvas.addEventListener('wheel', (e) => { cam.zoom = Math.min(1.5, Math.max(0.45, cam.zoom * (1 + e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { cam.zoom = Math.min(3, Math.max(0.4, cam.zoom * (1 + e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
 $('bL').onclick = () => { cam.tyaw += Math.PI / 4; };
 $('bR').onclick = () => { cam.tyaw -= Math.PI / 4; };
 
@@ -302,11 +317,11 @@ function fade(fn) { const f = $('fade'); f.style.opacity = 1; setTimeout(() => {
 function startCourse(i) {
   courseIdx = i; const def = COURSES[i];
   $('sky').style.background = `linear-gradient(${def.sky[0]},${def.sky[1]})`;
-  buildCourse(def); respawn();
+  buildCourse(def); P.safe = null; respawn(true);
   P.face = cam.tyaw + Math.PI;
   cam.zoom = 1.0;
   hudUpdate();
-  hint(def.id === 'c1' ? 'ジャンプはできないよ。段差は半ブロックまで登れる！ ゴールの旗をめざそう' : 'カギ→ボタン→リフトで道を開こう。トゲに注意');
+  hint(def.id === 'c1' ? 'ジャンプはできない。段差は半ブロックまで。高い階段をのぼって、てっぺんの旗をめざそう' : 'エレベーターとリフトで山頂へ。カギ・ボタン・トゲに注意');
   mode = 'play'; show(null);
 }
 function unlocked(i) { return i === 0 || !!save[COURSES[i - 1].id]; }
@@ -345,12 +360,13 @@ $('bSel').onclick = openSelect; $('bSel2').onclick = openSelect;
 
 // ---------- 更新 ----------
 function update(dt) {
-  C.time += dt;
+  C.time += dt; P.inv = Math.max(0, P.inv - dt);
   // 動く床・トゲ
   for (const l of C.lifts) {
     const k = 0.5 - 0.5 * Math.cos(C.time * Math.PI * 2 / l.period);
     const nx = l.a[0] + (l.b[0] - l.a[0]) * k, nz = l.a[1] + (l.b[1] - l.a[1]) * k;
     l.dx = nx - l.x; l.dz = nz - l.z; l.x = nx; l.z = nz;
+    l.top = l.la + (l.lb - l.la) * k;
     l.o.position.set(nx, l.top - 0.3, nz);
   }
   for (const e of C.enemies) {
@@ -359,7 +375,7 @@ function update(dt) {
     const k = e.len ? e.p / e.len : 0;
     e.x = e.a[0] + (e.b[0] - e.a[0]) * k; e.z = e.a[1] + (e.b[1] - e.a[1]) * k;
     e.o.position.set(e.x, e.y, e.z); e.o.rotation.y += dt * 2;
-    if (Math.hypot(P.x - e.x, P.z - e.z) < 0.6 && Math.abs(P.y - e.y) < 0.8) { hit(); }
+    if (P.inv <= 0 && Math.hypot(P.x - e.x, P.z - e.z) < 0.6 && Math.abs(P.y - e.y) < 0.8) { hit(); }
   }
   if (P.lift) { P.x += P.lift.dx; P.z += P.lift.dz; }
 
@@ -385,7 +401,13 @@ function update(dt) {
     P.vy -= 24 * dt; P.y += P.vy * dt;
     if (P.y <= g) { P.y = g; P.vy = 0; P.grounded = true; } else P.grounded = false;
   } else { P.y = g; P.vy = 0; P.grounded = true; }
-  if (P.y < -6) { beep(300, 0.3, 'sawtooth', 0.08, 120); toast('おっと！ スタートにもどるよ'); respawn(); }
+  // 安全な足場（段差のない静止した地面で、トゲから離れている）を覚えておく。落ちた時の復帰先
+  if (P.grounded && !P.lift && g !== -Infinity && COR.every(([dx, dz]) => sample(P.x + dx, P.z + dz) === g)
+      && C.enemies.every((e) => Math.hypot(P.x - e.x, P.z - e.z) > 2.2)) {
+    P.safeT += dt;
+    if (P.safeT > 0.4) P.safe = { x: P.x, y: g, z: P.z };
+  } else P.safeT = 0;
+  if (P.y < g - 3 || P.y < -6) { beep(300, 0.3, 'sawtooth', 0.08, 120); toast('おっと！ さっきの場所にもどるよ'); respawn(); }
 
   // アイテム
   for (const t of C.things) {
@@ -418,7 +440,7 @@ function update(dt) {
     if (!C.done && Math.hypot(P.x - G.x, P.z - G.z) < 0.6 && Math.abs(P.y - G.y) < 0.8) clearCourse();
   }
 }
-function hit() { beep(220, 0.35, 'sawtooth', 0.1, 90); toast('いたっ！ スタートにもどるよ'); respawn(); }
+function hit() { beep(220, 0.35, 'sawtooth', 0.1, 90); toast('いたっ！ さっきの場所にもどるよ'); respawn(); }
 
 // ---------- 描画 ----------
 function resize() {
@@ -436,8 +458,10 @@ function render(dt) {
     inner.position.y = Math.abs(Math.sin(P.walk)) * 0.03;
     blob.position.set(P.x, Math.max(0, groundAt(P.x, P.z, P.y).g) + 0.02, P.z);
     blob.visible = P.y > -5;
-    const fit = C.size * 0.55 / Math.tan(THREE.MathUtils.degToRad(20)) / Math.min(1, camera.aspect) * cam.zoom;
-    look.set(0, 0, 0).addScaledVector(C.center, 0.4).addScaledVector(hero.position, 0.6);
+    const fit = Math.min(C.size, 13) * 0.55 / Math.tan(THREE.MathUtils.degToRad(20)) / Math.min(1, camera.aspect) * cam.zoom;
+    look.set(0, 0, 0).addScaledVector(C.center, C.size < 16 ? 0.4 : 0.08).addScaledVector(hero.position, C.size < 16 ? 0.6 : 0.92);
+    look.y = hero.position.y + 0.4;
+    ghost.position.copy(hero.position); ghost.rotation.y = hero.rotation.y; ghost.userData.inner.position.y = hero.userData.inner.position.y;
     const cp = Math.cos(cam.pitch);
     camera.position.set(look.x + Math.sin(cam.yaw) * cp * fit, look.y + Math.sin(cam.pitch) * fit, look.z + Math.cos(cam.yaw) * cp * fit);
     camera.lookAt(look);
@@ -456,7 +480,7 @@ function frame(now) {
 loadModels().then(() => {
   mode = 'title'; show('ovTitle');
   // 画面は暗くならない軽い背景として、タイトルでも1面を表示
-  buildCourse(COURSES[0]); respawn(); cam.zoom = 1.0;
+  buildCourse(COURSES[0]); P.safe = null; respawn(true); cam.zoom = 1.0;
   requestAnimationFrame(frame);
 }).catch((e) => { $('ovLoad').firstChild.textContent = 'よみこみに失敗しました: ' + e; });
 window.__game = { P, cam, get C() { return C; }, startCourse, COURSES, update, clearCourse, get mode() { return mode; }, keys };
