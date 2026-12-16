@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216d';
+const VERSION = '20261216e';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -15,6 +15,12 @@ const MODELS = ['block-grass', 'block-grass-low', 'block-snow', 'block-snow-low'
   'tree-pine-snow', 'rocks', 'flowers', 'grass', 'sign', 'crate', 'jewel', 'key', 'lock', 'flag', 'star',
   'button-round', 'block-moving', 'spike-block', 'platform-fortified', 'stones', 'plant', 'mushrooms', 'hedge',
   'fence-low-straight', 'barrel', 'flowers-tall', 'conveyor-belt', 'saw'];
+const GROUP_COLOR = { a: 0xff6b6b, b: 0x5aa0ff, c: 0xffd23f };
+const GROUP_NAME = { a: '赤', b: '青', c: '黄' };
+function tint(o, g) { // 色グループの色にそめる（マテリアルは複製）
+  o.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.set(GROUP_COLOR[g]).lerp(new THREE.Color(0xffffff), 0.25); } });
+  return o;
+}
 const DIRS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const CONV_YAW = 0, CONV_SPEED = 1.5;
 const BLOCKING = new Set(['tree', 'pine', 'rocks', 'crate']);
@@ -139,7 +145,7 @@ function buildCourse(def) {
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
-    time: 0, conv: new Map(), things: [], bridges: [], lifts: [], enemies: [], lock: null, button: null, goal: null, start: null };
+    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
   const buckets = {};
@@ -148,14 +154,16 @@ function buildCourse(def) {
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(s, s, s));
     (buckets[name] = buckets[name] || []).push(m);
   };
-  const isBridge = new Set(def.items.filter((i) => i.t === 'r').map((i) => i.x + ',' + i.z));
+  const altSet = new Set(def.alt || []);
+  const isBridge = new Set(def.items.filter((i) => i.t === 'r' || i.t === 'R').map((i) => i.x + ',' + i.z));
   for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
     const h = cells[z * W + x].h;
     if (h === -Infinity || isBridge.has(x + ',' + z)) continue;
     const n = Math.round(h * 2);
     // 最上段だけ本物のブロック、その下の土台は色つきの箱1個にして三角形を減らす
     const y0 = n % 2 ? (n - 1) / 2 : n / 2 - 1;
-    if (n % 2) place(th.low, x, y0, z, 0); else place(th.block, x, y0, z, 0);
+    const t = altSet.has(x + ',' + z) ? THEME[def.theme === 'snow' ? 'grass' : 'snow'] : th; // 迷路の壁などは別の色のブロック
+    if (n % 2) place(t.low, x, y0, z, 0); else place(t.block, x, y0, z, 0);
   }
   const rnd = (x, z) => { const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return v - Math.floor(v); };
   for (const d of def.decor) {
@@ -192,17 +200,24 @@ function buildCourse(def) {
     } else if (it.t === 'L') {
       const o = add('lock', 2.4); o.position.set(it.x, y, it.z);
       cellAt(it.x, it.z).blocked = true; st.lock = { o, x: it.x, z: it.z, y, open: 0 };
-    } else if (it.t === 'B') {
-      const o = add('button-round', 1.4); o.position.set(it.x, y, it.z);
-      st.button = { o, x: it.x, z: it.z, y, on: false };
+    } else if (it.t === 'B') { // スイッチ：g=色グループ、tog=踏むたびに切りかえ（ないものは1回だけ）
+      const o = tint(add('button-round', 1.4), it.g || 'a'); o.position.set(it.x, y, it.z);
+      st.buttons.push({ o, x: it.x, z: it.z, y, g: it.g || 'a', tog: !!it.tog, onIt: false, used: false });
+    } else if (it.t === 'x' || it.t === 'X') { // 色の扉：x=スイッチONで開く、X=ONで閉まる
+      const o = tint(add('crate', 2), it.g || 'a'); o.position.set(it.x, y, it.z);
+      const c = cellAt(it.x, it.z), inv = it.t === 'X';
+      c.blocked = !inv; st.gates.push({ o, x: it.x, z: it.z, y, g: it.g || 'a', inv, cell: c, t: inv ? 0 : 1 });
+      o.position.y = y - (inv ? 1 : 0); o.visible = !inv;
     } else if (it.t === 'V') { // ベルトコンベア：のっているとゆっくり流される
       const o = add('conveyor-belt', 1); o.position.set(it.x, y - 0.3, it.z);
       const [dx, dz] = DIRS[it.d]; o.rotation.y = Math.atan2(-dz, dx) + CONV_YAW;
       st.conv.set(it.x + ',' + it.z, { dx, dz, y });
-    } else if (it.t === 'r') {
-      const c = cellAt(it.x, it.z); c.hidden = true;
-      const o = add('platform-fortified', 1.0); o.position.set(it.x, c.h - 0.21, it.z); o.scale.set(1, 0.01, 1); o.visible = false;
-      st.bridges.push({ o, x: it.x, z: it.z, y: c.h, t: 0, cell: c });
+    } else if (it.t === 'r' || it.t === 'R') { // 橋：r=スイッチONで出る、R=ONで消える
+      const c = cellAt(it.x, it.z), inv = it.t === 'R'; c.hidden = !inv;
+      const o = add('platform-fortified', 1.0); o.position.set(it.x, c.h - 0.21, it.z);
+      if (it.g || inv) tint(o, it.g || 'a');
+      o.scale.set(1, inv ? 1 : 0.01, 1); o.visible = inv;
+      st.bridges.push({ o, x: it.x, z: it.z, y: c.h, t: inv ? 1 : 0, cell: c, g: it.g || 'a', inv });
     }
   }
   for (const l of def.lifts) {
@@ -476,16 +491,32 @@ function update(dt) {
     C.lock.open = 1; C.cellAt(C.lock.x, C.lock.z).blocked = false; beep(500, 0.3, 'square', 0.08, 900); toast('とびらがあいた！'); C.hasKey = false; hudUpdate();
   }
   if (C.lock && C.lock.open) { C.lock.o.scale.multiplyScalar(0.85); if (C.lock.o.scale.x < 0.02) C.lock.o.visible = false; }
-  if (C.button) {
-    const b = C.button;
-    const on = !b.on && Math.hypot(P.x - b.x, P.z - b.z) < 0.5 && Math.abs(P.y - b.y) < 0.6;
-    if (on) { b.on = true; b.o.scale.y = 0.4; beep(450, 0.2, 'square', 0.08, 300); toast('どこかで橋がのびた！'); }
+  // スイッチ・色の扉・橋
+  for (const b of C.buttons) {
+    const d = Math.hypot(P.x - b.x, P.z - b.z), inside = d < 0.5 && Math.abs(P.y - b.y) < 0.6;
+    if (inside && !b.onIt) {
+      b.onIt = true;
+      if (b.tog) {
+        const on = C.groups[b.g] = !C.groups[b.g];
+        beep(on ? 520 : 380, 0.18, 'square', 0.08, on ? 780 : 260); toast(`${GROUP_NAME[b.g]}のスイッチ ${on ? 'ON' : 'OFF'}`);
+      } else if (!b.used) { b.used = true; C.groups[b.g] = true; beep(450, 0.2, 'square', 0.08, 300); toast('どこかで橋がのびた！'); }
+    } else if (!inside && d > 0.65) b.onIt = false;
+    b.o.scale.y = 1.4 * ((b.onIt || (!b.tog && b.used)) ? 0.4 : 1);
   }
   for (const br of C.bridges) {
-    if (C.button && C.button.on && br.t < 1) {
-      br.t = Math.min(1, br.t + dt * 2.2); br.o.visible = true; br.o.scale.set(1, Math.max(0.01, br.t), 1);
-      if (br.t >= 0.8) br.cell.hidden = false;
-    }
+    const want = (!!C.groups[br.g]) !== br.inv ? 1 : 0;
+    if (br.t !== want) br.t += Math.sign(want - br.t) * Math.min(Math.abs(want - br.t), dt * 2.2);
+    br.o.visible = br.t > 0.01; br.o.scale.set(1, Math.max(0.01, br.t), 1);
+    br.cell.hidden = br.t < 0.8;
+  }
+  for (const gt of C.gates) {
+    const closed = (!!C.groups[gt.g]) === gt.inv;
+    // 閉まる時にキャラが重なっていたら、どくまで待つ
+    const overlap = Math.abs(P.x - gt.x) < 0.5 + R && Math.abs(P.z - gt.z) < 0.5 + R && Math.abs(P.y - gt.y) < 1;
+    gt.cell.blocked = closed && !(overlap && !gt.cell.blocked);
+    const want = gt.cell.blocked ? 1 : 0;
+    gt.t += Math.sign(want - gt.t) * Math.min(Math.abs(want - gt.t), dt * 4);
+    gt.o.position.y = gt.y - (1 - gt.t); gt.o.visible = gt.t > 0.02;
   }
   if (C.goal) {
     const G = C.goal; G.star.rotation.y += dt * 3; G.star.position.y = G.y + 1.6 + Math.sin(C.time * 3) * 0.08;

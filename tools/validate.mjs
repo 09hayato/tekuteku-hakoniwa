@@ -1,58 +1,89 @@
-// コースの到達可能性チェック。使い方: node tools/validate.mjs
-// 状態=(x,z,高さ)。エレベーターは同じマスの2つの高さを行き来できるものとして扱う。
+// コースの到達可能性チェック。使い方: node tools/validate.mjs [コースid]
+// 状態 = (x, z, 高さ, スイッチの色ごとのON/OFF, カギ, ドア)。エレベーターは同じマスの2つの高さを行き来できるものとして扱う。
+// 報告: ゴール・ジェムに届くか / 詰む状態の数 / 最短手数 / 最短でスイッチを踏む回数
 import { COURSES } from '../courses.js';
 const BLOCK = new Set(['tree', 'pine', 'rocks', 'crate']);
+const only = process.argv[2];
 for (const c of COURSES) {
+  if (only && c.id !== only) continue;
   const H = c.map.length, W = c.map[0].length;
   const lvl = (x, z) => (x < 0 || z < 0 || x >= W || z >= H || c.map[z][x] === '.') ? null : parseInt(c.map[z][x], 36);
   const at = (t) => c.items.filter((i) => i.t === t);
   const blocked = new Set(c.decor.filter((d) => BLOCK.has(d.t)).map((d) => d.x + ',' + d.z));
+  const groups = [...new Set(c.items.filter((i) => 'BrRxX'.includes(i.t)).map((i) => i.g || 'a'))];
+  const bit = (g) => 1 << groups.indexOf(g);
+  const cellItem = new Map(); for (const i of c.items) if ('BrRxXLK'.includes(i.t)) cellItem.set(i.x + ',' + i.z, i);
   const lock = at('L')[0];
-  const bridges = new Set(at('r').map((i) => i.x + ',' + i.z));
-  const liftLv = new Map(); // マス -> 高さの一覧
-  const links = []; // リフト内の移動（状態同士のつながり）
+  const liftLv = new Map(), links = [];
   for (const l of c.lifts) {
-    const lv = [l.level, l.level2 ?? l.level];
-    const cells = [l.a, l.b].map((p) => p[0] + ',' + p[1]);
+    const lv = [l.level, l.level2 ?? l.level], cells = [l.a, l.b].map((p) => p[0] + ',' + p[1]);
     for (const k of cells) liftLv.set(k, [...new Set([...(liftLv.get(k) || []), ...lv])]);
-    for (const k1 of cells) for (const k2 of cells) for (const a of lv) for (const b of lv) links.push([k1 + ',' + a, k2 + ',' + b]);
+    for (const k1 of cells) for (const k2 of cells) for (const a of lv) for (const b of lv) if (k1 + a !== k2 + b) links.push([k1 + ',' + a, k2 + ',' + b]);
   }
+  // st = { m: スイッチのビット, k: カギ, d: ドア }
   const levelsOf = (x, z, st) => {
-    const k = x + ',' + z;
+    const k = x + ',' + z, it = cellItem.get(k);
     if (blocked.has(k)) return [];
-    if (lock && k === lock.x + ',' + lock.z && !st.door) return [];
     if (liftLv.has(k)) return liftLv.get(k);
-    if (bridges.has(k) && !st.bridge) return [];
+    if (it) {
+      const on = !!(st.m & bit(it.g || 'a'));
+      if (it.t === 'L' && !st.d) return [];
+      if (it.t === 'r' && !on) return []; if (it.t === 'R' && on) return [];
+      if (it.t === 'x' && !on) return []; if (it.t === 'X' && on) return [];
+    }
     const l = lvl(x, z); return l === null ? [] : [l];
   };
-  const flood = (sx, sz, sl, st) => {
-    const seen = new Set([sx + ',' + sz + ',' + sl]); const q = [[sx, sz, sl]];
-    while (q.length) {
-      const [x, z, l] = q.pop();
-      const push = (nx, nz, nl) => { const k = nx + ',' + nz + ',' + nl; if (!seen.has(k)) { seen.add(k); q.push([nx, nz, nl]); } };
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
-        for (const nl of levelsOf(x + dx, z + dz, st)) if (nl - l <= 1) push(x + dx, z + dz, nl);
-      for (const [a, b] of links) if (a === x + ',' + z + ',' + l) { const [bx, bz, bl] = b.split(',').map(Number); push(bx, bz, bl); }
+  const enter = (x, z, st) => { // マスに入った時の変化
+    let { m, k, d } = st; const it = cellItem.get(x + ',' + z);
+    if (it && it.t === 'B') { if (it.tog) m ^= bit(it.g || 'a'); else m |= bit(it.g || 'a'); }
+    if (it && it.t === 'K') k = 1;
+    if (lock && k && !d && Math.abs(lock.x - x) + Math.abs(lock.z - z) === 1) { d = 1; k = 0; }
+    return { m, k, d };
+  };
+  const key = (x, z, l, st) => `${x},${z},${l},${st.m},${st.k},${st.d}`;
+  const flood = (start) => { // 返り値: Map(状態キー -> {距離, スイッチ回数})
+    const seen = new Map([[key(...start), { n: 0, sw: 0 }]]); const q = [start]; let qi = 0;
+    while (qi < q.length) {
+      const [x, z, l, st] = q[qi++]; const cur = seen.get(key(x, z, l, st));
+      const push = (nx, nz, nl, ns, sw) => { const k = key(nx, nz, nl, ns); if (!seen.has(k)) { seen.set(k, { n: cur.n + 1, sw: cur.sw + sw, prev: key(x, z, l, st) }); q.push([nx, nz, nl, ns]); } };
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, nz = z + dz;
+        for (const nl of levelsOf(nx, nz, st)) if (nl - l <= 1) {
+          const ns = enter(nx, nz, st); const it = cellItem.get(nx + ',' + nz);
+          push(nx, nz, nl, ns, it && it.t === 'B' ? 1 : 0);
+        }
+      }
+      for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); push(bx, bz, bl, st, 0); }
     }
     return seen;
   };
-  const cellsOf = (set) => new Set([...set].map((k) => k.split(',').slice(0, 2).join(',')));
-  const S = at('S')[0], G = at('G')[0], K = at('K')[0], B = at('B')[0];
-  const has = (r, p) => r.has(p.x + ',' + p.z);
-  const sl = lvl(S.x, S.z);
-  const s0 = cellsOf(flood(S.x, S.z, sl, { door: false, bridge: false }));
-  const s1 = cellsOf(flood(S.x, S.z, sl, { door: false, bridge: !!B && has(s0, B) }));
-  const s2 = cellsOf(flood(S.x, S.z, sl, { door: !K || has(s1, K), bridge: true }));
+  const S = at('S')[0], G = at('G')[0];
+  const st0 = { m: 0, k: 0, d: 0 };
+  const all = flood([S.x, S.z, lvl(S.x, S.z), st0]);
+  const reach = (p) => { let best = null; for (const [k, v] of all) { const [x, z] = k.split(',').map(Number); if (x === p.x && z === p.z && (!best || v.n < best.n)) best = v; } return best; };
   const rep = [];
-  if (K) rep.push('key ' + has(s1, K));
-  if (B) rep.push('button ' + has(s0, B));
-  rep.push('goal ' + has(s2, G));
-  for (const g of at('c')) rep.push(`gem(${g.x},${g.z}) ${has(s2, g)}`);
-  // 詰み: 到達できる全マス（全高さ）からゴールへ戻れるか
-  const all = flood(S.x, S.z, sl, { door: true, bridge: true });
-  let stuck = 0;
-  for (const k of all) { const [x, z, l] = k.split(',').map(Number);
-    if (!has(cellsOf(flood(x, z, l, { door: true, bridge: true })), G)) stuck++; }
-  rep.push('stuck-states ' + stuck);
+  const g = reach(G);
+  if (process.env.PATH_OUT && g) { // 最短ルートを JSON で出す（自動操縦の確認用）
+    let k = [...all.entries()].filter(([kk]) => { const [x, z] = kk.split(',').map(Number); return x === G.x && z === G.z; }).sort((a, b) => a[1].n - b[1].n)[0][0];
+    const path = []; while (k) { path.unshift(k.split(',').slice(0, 3).map(Number)); k = all.get(k).prev; }
+    console.error(JSON.stringify(path));
+  }
+  rep.push(g ? `goal ok（最短${g.n}マス・スイッチ${g.sw}回）` : 'goal NG');
+  for (const gm of at('c')) rep.push(`gem(${gm.x},${gm.z}) ${reach(gm) ? 'ok' : 'NG'}`);
+  // 詰み: 到達できる全状態からゴールへ行けるか（逆向きに調べる）
+  const goalKeys = new Set([...all.keys()].filter((k) => { const [x, z] = k.split(',').map(Number); return x === G.x && z === G.z; }));
+  const rev = new Map(); // 状態 -> 前の状態たち
+  for (const k of all.keys()) {
+    const [x, z, l, m, kk, d] = k.split(',').map(Number); const st = { m, k: kk, d };
+    const nexts = [];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const nl of levelsOf(x + dx, z + dz, st)) if (nl - l <= 1) nexts.push(key(x + dx, z + dz, nl, enter(x + dx, z + dz, st)));
+    for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); nexts.push(key(bx, bz, bl, st)); }
+    for (const n of nexts) { if (!rev.has(n)) rev.set(n, []); rev.get(n).push(k); }
+  }
+  const good = new Set(goalKeys); const q = [...goalKeys];
+  while (q.length) { const k = q.pop(); for (const p of rev.get(k) || []) if (!good.has(p)) { good.add(p); q.push(p); } }
+  const stuck = [...all.keys()].filter((k) => !good.has(k));
+  rep.push('stuck-states ' + stuck.length + (stuck.length ? ' 例:' + stuck.slice(0, 3).join(' / ') : ''));
+  rep.push('states ' + all.size);
   console.log(c.id, `${W}x${H}`, rep.join(' | '));
 }

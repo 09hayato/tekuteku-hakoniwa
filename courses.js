@@ -55,6 +55,68 @@ c3.rect(22, 1, 24, 5, 22);         // 東の塔
 c3.set(25, 3, 22); c3.set(26, 3, 22); // ドア→エレベーター2
 c3.rect(28, 1, 29, 5, 34);         // 山頂（17m）
 
+// 文字の絵からマスと仕掛けを置く。legend: 文字 -> { l: 高さ, item: {...} }（' '=何も置かない）
+function paint(g, x0, z0, rows, legend, items, alt) {
+  rows.forEach((r, dz) => [...r].forEach((ch, dx) => {
+    const e = legend[ch]; if (!e) return;
+    const x = x0 + dx, z = z0 + dz;
+    g.set(x, z, e.l);
+    if (e.item) items.push({ ...e.item, x, z });
+    if (e.alt && alt) alt.push(x + ',' + z); // 壁など、見た目を別のブロックにするマス
+  }));
+}
+
+const c4 = build(24, 24), c4i = [], c4alt = [];
+// 地上の迷路（壁は1m、のぼれない）：赤スイッチ（踏むたびに切替）。x=ONで開く扉、X=ONで閉まる扉
+paint(c4, 0, 13, [
+  '#################',
+  '#K....#c#.......#',
+  '#.##.##.#.#####.#',
+  '#....#..#.#...#..',
+  '#.##...##.#.#.###',
+  '#....#..#...#...#',
+  '#x###########X###',
+  '#...#.....#.....#',
+  '#.#.#.###.#.###.#',
+  '#S#...#A....#...#',
+  '#################',
+], {
+  '#': { l: 4, alt: true }, '.': { l: 2 }, S: { l: 2, item: { t: 'S' } }, K: { l: 2, item: { t: 'K' } }, c: { l: 2, item: { t: 'c' } },
+  A: { l: 2, item: { t: 'B', g: 'a', tog: true } }, x: { l: 2, item: { t: 'x', g: 'a' } }, X: { l: 2, item: { t: 'X', g: 'a' } },
+}, c4i, c4alt);
+c4.stairs(17, 16, 1, 0, 3, 6);    // 迷路の出口から東の高台へ
+// 東の高台（4m）：青スイッチ。エレベーター乗り場は青ONで開く扉の奥、ジェムは青ONで閉まる扉の奥
+paint(c4, 18, 8, [
+  '#...X.',
+  'by....',
+  '#.....',
+  '......',
+  '.vvvv.',
+  '...Q..',
+  '......',
+  '......',
+], {
+  '#': { l: 12, alt: true }, '.': { l: 8 }, b: { l: 8 }, y: { l: 8, item: { t: 'x', g: 'b' } }, X: { l: 8, item: { t: 'X', g: 'b' } },
+  Q: { l: 8, item: { t: 'B', g: 'b', tog: true } }, v: { l: 8, item: { t: 'V', d: 'N' } },
+}, c4i, c4alt);
+c4.set(23, 8, 8); c4i.push({ t: 'c', x: 23, z: 8 }); c4.set(23, 9, 12); c4alt.push('23,9'); // ジェムの小部屋
+// 中央の塔の上（7m）：黄スイッチ。x=ONで開く、X=ONで閉まる、r=ONで出る橋
+paint(c4, 10, 3, [
+  '...x...',
+  '...#...',
+  '####Xr#',
+  '.......',
+  '.#####.',
+  '.C...#.',
+  '#####..',
+], {
+  '#': { l: 18, alt: true }, '.': { l: 14 }, x: { l: 14, item: { t: 'x', g: 'c' } }, X: { l: 14, item: { t: 'X', g: 'c' } },
+  r: { l: 14, item: { t: 'r', g: 'c' } }, C: { l: 14, item: { t: 'B', g: 'c', tog: true } },
+}, c4i, c4alt);
+c4.set(9, 3, 14); c4.set(8, 3, 14); c4i.push({ t: 'L', x: 9, z: 3 }); // ドア→エレベーター2
+c4.rect(2, 1, 6, 5, 22);           // 頂上（11m）
+c4i.push({ t: 'G', x: 3, z: 3 }, { t: 'c', x: 2, z: 1 });
+
 export const COURSES = [
   {
     id: 'c1', name: 'ひだまり高原', theme: 'grass', sky: ['#bfe6ff', '#f4fbff'],
@@ -137,6 +199,25 @@ export const COURSES = [
     enemies: [
       { type: 'saw', a: [10, 12], b: [17, 12], level: 11, speed: 2.0 },
       { type: 'saw', a: [10, 3], b: [18, 3], level: 21, speed: 2.1 },
+    ],
+  },
+  {
+    id: 'c4', name: 'からくり迷宮庭園', theme: 'grass', sky: ['#9fb4ff', '#ffe1f0'],
+    hint: '色のスイッチは踏むたびに切りかわる。扉や橋がどう変わるか見ながら進もう',
+    map: c4.map(),
+    items: c4i, alt: c4alt,
+    decor: [
+      { t: 'tree', x: 0, z: 13 }, { t: 'tree', x: 16, z: 13 }, { t: 'tree', x: 0, z: 23 }, { t: 'tree', x: 16, z: 23 }, { t: 'tree', x: 6, z: 13 },
+      { t: 'flowers', x: 2, z: 22 }, { t: 'flowers', x: 5, z: 14 }, { t: 'grass', x: 13, z: 14 }, { t: 'flowers', x: 9, z: 20 },
+      { t: 'pine', x: 18, z: 15 }, { t: 'flowers', x: 20, z: 14 }, { t: 'grass', x: 23, z: 11 },
+      { t: 'flowers', x: 4, z: 2 }, { t: 'grass', x: 6, z: 5 }, { t: 'tree', x: 6, z: 1 },
+    ],
+    lifts: [
+      { a: [17, 9], b: [17, 9], level: 8, level2: 14, period: 7 },
+      { a: [7, 3], b: [7, 3], level: 14, level2: 22, period: 8 },
+    ],
+    enemies: [
+      { type: 'saw', a: [19, 10], b: [23, 10], level: 8, speed: 1.8 },
     ],
   },
 ];
