@@ -272,6 +272,197 @@ c6i.push(
   { t: 'c', x: 1, z: 3 }, { t: 'c', x: 6, z: 2 }, { t: 'c', x: 13, z: 0 },
 );
 
+// ステージ7：すべり台の渓谷（14マス四方）。新ギミック＝すべり台の坂（ramp の slide:true。下りるだけで、のぼれない）
+// 高さ（半段）: 地面と谷1・東の台地7・北の台地10・西の高台13・てっぺん19
+const c7 = build(14, 14);
+c7.rows(0, 0, [
+  'j j d d d d d . a a a a a a',
+  'j j g d d d d . a a a a a a',
+  'd d d d d d d . a a a a a a',
+  'd d d d d d d d 7 7 7 7 7 7',
+  'd d d d d d d d 7 7 7 7 7 7',
+  'd a d d 1 1 1 1 7 7 7 7 7 7',
+  'd 7 d d 1 1 1 1 7 7 7 7 7 7',
+  '7 7 7 7 1 1 1 1 7 7 7 7 7 7',
+  '7 7 7 7 4 1 1 1 7 7 7 7 7 7',
+  '7 7 7 7 1 1 1 1 7 7 7 7 7 7',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 4',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 . . . . 1 1 1 1 1',
+  '1 1 1 1 1 . . . . 1 1 1 1 1',
+]);
+c7.ramp(13, 11, 'N', 1, 3); c7.ramp(13, 10, 'N', 4, 3);  // 地面→東の台地
+c7.ramp(10, 3, 'N', 7, 3);                               // 東→北の台地
+c7.ramp(3, 1, 'W', 13, 3); c7.ramp(2, 1, 'W', 16, 3);    // 西の高台→てっぺん
+c7.ramps.push({ x: 1, z: 5, d: 'N', rise: 3, slide: true }, { x: 1, z: 6, d: 'N', rise: 3, slide: true }); // 高台→かくれ庭のすべり台
+c7.set(1, 5, 10); c7.set(1, 6, 7);
+c7.ramps.push({ x: 4, z: 8, d: 'W', rise: 3, slide: true }, { x: 5, z: 8, d: 'W', rise: 3, slide: true }); // かくれ庭→谷のすべり台
+const C7 = {
+  id: 'c7', name: 'すべり台の渓谷', theme: 'grass', sky: ['#a8e0ff', '#fff6d8'], rim: 0,
+  hint: '青い坂はすべり台。下りられるけど、のぼれない。どこへ流されるか考えてからすべろう',
+  map: c7.map(), ramps: c7.ramps,
+  items: [
+    { t: 'S', x: 11, z: 12 }, { t: 'G', x: 0, z: 0 },
+    { t: 'K', x: 0, z: 8 }, { t: 'L', x: 1, z: 1 },
+    { t: 'B', g: 'a', tog: true, x: 2, z: 9 },
+    ...[[7, 9, 1], [7, 8, 2], [7, 7, 3], [7, 6, 4], [7, 5, 5]].map(([x, z, up]) => ({ t: 'P', g: 'a', up, x, z })),
+    { t: 'c', x: 13, z: 0 }, { t: 'c', x: 3, z: 9 }, { t: 'c', x: 12, z: 6 },
+    ...[9, 10, 11, 12].map((x) => ({ t: 'V', x, z: 1, d: 'E' })),
+  ],
+  decor: [
+    { t: 'tree', x: 0, z: 13 }, { t: 'flowers', x: 3, z: 11 }, { t: 'grass', x: 10, z: 13 }, { t: 'tree', x: 4, z: 12 },
+    { t: 'flowers', x: 5, z: 10 }, { t: 'grass', x: 4, z: 6 }, { t: 'rocks', x: 6, z: 5 },
+    { t: 'tree', x: 13, z: 3 }, { t: 'flowers', x: 9, z: 8 }, { t: 'grass', x: 11, z: 4 }, { t: 'tree', x: 8, z: 9 },
+    { t: 'flowers', x: 0, z: 7 }, { t: 'grass', x: 3, z: 7 },
+    { t: 'tree', x: 5, z: 0 }, { t: 'flowers', x: 4, z: 3 }, { t: 'grass', x: 2, z: 3 }, { t: 'flowers', x: 13, z: 2 },
+  ],
+  lifts: [{ a: [7, 1], b: [7, 1], level: 10, level2: 13, period: 6 }],
+  enemies: [{ type: 'saw', a: [8, 6], b: [13, 6], level: 7, speed: 1.6 }],
+};
+
+// ステージ8：観覧車の丘（14マス四方）。新ギミック＝観覧車（wheels）。下・左右・てっぺんの4か所で乗り降りできる
+// 高さ（半段）: 地面1・桟橋4・西と東の台地10・塔16・塔の壁19
+const c8 = build(14, 14);
+c8.rows(0, 0, [
+  'a a j g g g g g g g g a a a',
+  'a a j g g g g g g g g a a a',
+  'j a a g g g g g g g g a a a',
+  'a a a g g g g g g g g a a a',
+  'a a a a j j j g j j j a a a',
+  'a a a a g g g g g g g a a a',
+  'a a a a . . . . . . . a a a',
+  'a a a a . . 4 4 4 . . a a a',
+  'a a a a . . . 4 . . . a a a',
+  '1 7 1 1 1 1 1 1 1 1 1 1 7 1',
+  '1 4 1 1 1 1 1 1 1 1 1 1 4 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+]);
+c8.ramp(7, 9, 'N', 1, 3);                                  // 地面→桟橋
+for (const x of [1, 12]) [[9, 7], [10, 4], [11, 1]].forEach(([z, l]) => { c8.set(x, z, l); c8.ramps.push({ x, z, d: 'N', rise: 3, slide: true }); }); // 台地→地面のすべり台
+const C8 = {
+  id: 'c8', name: '観覧車の丘', theme: 'grass', sky: ['#7b6cc4', '#ffc49a'], rim: 0,
+  hint: '観覧車は下・左右・てっぺんで乗り降りできる。どこで降りるかが大事。台地からはすべり台で下へもどれる',
+  map: c8.map(), ramps: c8.ramps,
+  alt: ['2,0', '2,1', '0,2', '4,4', '5,4', '6,4', '8,4', '9,4', '10,4'],
+  wheels: [{ x: 7, z: 6, y: 10, r: 3, axis: 'x', n: 4, period: 20 }],
+  items: [
+    { t: 'S', x: 10, z: 12 }, { t: 'G', x: 7, z: 1 },
+    { t: 'K', x: 0, z: 0 }, { t: 'L', x: 7, z: 4 },
+    { t: 'B', g: 'a', tog: true, x: 13, z: 3 }, { t: 'x', g: 'a', x: 1, z: 2 },
+    { t: 'c', x: 1, z: 0 }, { t: 'c', x: 13, z: 0 }, { t: 'c', x: 4, z: 0 },
+  ],
+  decor: [
+    { t: 'tree', x: 0, z: 13 }, { t: 'flowers', x: 4, z: 11 }, { t: 'grass', x: 9, z: 13 }, { t: 'tree', x: 13, z: 13 }, { t: 'flowers', x: 6, z: 12 },
+    { t: 'tree', x: 0, z: 4 }, { t: 'flowers', x: 2, z: 6 }, { t: 'grass', x: 1, z: 7 },
+    { t: 'tree', x: 13, z: 8 }, { t: 'flowers', x: 11, z: 1 }, { t: 'grass', x: 12, z: 7 },
+    { t: 'flowers', x: 5, z: 1 }, { t: 'flowers', x: 9, z: 1 }, { t: 'grass', x: 10, z: 3 },
+  ],
+  lifts: [],
+  enemies: [{ type: 'saw', a: [11, 4], b: [13, 4], level: 10, speed: 1.3 }, { type: 'spike', a: [5, 2], b: [9, 2], level: 16, speed: 1.3 }],
+};
+
+// ステージ9：こおりの神殿（14マス四方）。新ギミック＝くずれる床（F：乗ると少しして落ち、3秒ほどで戻る）
+// すべり台・ワープ土管・昇降柱も使う。高さ（半段）: 湖のほとり1・南の神殿6・北西の神殿12・北東の神殿18
+const c9 = build(14, 14);
+c9.rows(0, 0, [
+  'c c c c c c c c c i i i i i',
+  'c c c c c 6 6 6 6 g i i i i',
+  'c c c c c 6 6 6 6 i i i i i',
+  'c c c c c 9 6 6 6 i i i i i',
+  'c c c c c 6 6 6 6 i i i i i',
+  'c c c c c . 6 . . . . . . .',
+  '6 6 6 6 6 . 6 . . 6 6 6 6 6',
+  '6 6 6 6 6 . 6 . . 6 6 6 6 6',
+  '6 6 6 6 6 6 6 6 6 6 6 6 6 6',
+  '6 6 6 6 6 . . . . 6 6 6 6 6',
+  '6 6 4 6 6 . . . . 6 6 6 6 6',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 1 1 1 . . . . 1 1 1 1 1',
+  '1 1 1 1 1 . . . . 1 1 1 1 1',
+]);
+c9.ramp(2, 11, 'N', 1, 3); c9.ramp(2, 10, 'N', 4, 2);    // ほとり→南西の神殿
+c9.ramp(9, 1, 'E', 16, 2);                               // 柱の階段→北東の神殿
+c9.ramps.push({ x: 5, z: 3, d: 'W', rise: 3, slide: true }, { x: 6, z: 3, d: 'W', rise: 3, slide: true }); // 北西→中庭のすべり台
+const C9 = {
+  id: 'c9', name: 'こおりの神殿', theme: 'snow', sky: ['#7fa6dc', '#eaf4ff'], rim: 0,
+  hint: 'オレンジの床は乗ると少しして落ちる。止まらずにわたろう。落ちてもしばらくすると戻ってくる',
+  map: c9.map(), ramps: c9.ramps,
+  items: [
+    { t: 'S', x: 11, z: 12 }, { t: 'G', x: 12, z: 2 },
+    ...[[6, 5], [6, 6], [6, 7], [5, 8], [6, 8], [7, 8], [8, 8]].map(([x, z]) => ({ t: 'F', x, z })),
+    { t: 'W', id: 1, x: 12, z: 7 }, { t: 'W', id: 1, x: 1, z: 1 },
+    { t: 'B', g: 'a', tog: true, x: 3, z: 4 },
+    ...[[5, 7], [6, 8], [7, 9], [8, 10]].map(([x, up]) => ({ t: 'P', g: 'a', up, x, z: 1 })),
+    { t: 'K', x: 8, z: 3 }, { t: 'L', x: 10, z: 1 },
+    { t: 'c', x: 5, z: 0 }, { t: 'c', x: 13, z: 10 }, { t: 'c', x: 13, z: 4 },
+  ],
+  decor: [
+    { t: 'pine', x: 0, z: 13 }, { t: 'rocks', x: 4, z: 12 }, { t: 'pine', x: 13, z: 13 }, { t: 'flowers', x: 9, z: 11 },
+    { t: 'pine', x: 0, z: 6 }, { t: 'rocks', x: 4, z: 9 }, { t: 'grass', x: 1, z: 8 },
+    { t: 'pine', x: 13, z: 6 }, { t: 'rocks', x: 9, z: 10 }, { t: 'grass', x: 11, z: 9 },
+    { t: 'pine', x: 0, z: 5 }, { t: 'rocks', x: 4, z: 0 }, { t: 'grass', x: 2, z: 2 },
+    { t: 'pine', x: 13, z: 0 }, { t: 'rocks', x: 11, z: 4 },
+  ],
+  lifts: [],
+  enemies: [{ type: 'spike', a: [5, 2], b: [8, 2], level: 6, speed: 1.2 }, { type: 'saw', a: [9, 9], b: [13, 9], level: 6, speed: 1.5 }],
+};
+
+// ステージ10：からくり天空城（16マス四方・最終ステージ）。坂・すべり台・観覧車・くずれる床・昇降柱・ワープ土管・
+// 色の扉・空の橋・コンベア・エレベーター・カギを全部つかう
+// 高さ（半段）: 地面1・東西の翼6・小塔と北の中庭12・時計塔と城18・てっぺん24
+const c10 = build(16, 16);
+c10.rows(0, 0, [
+  'c c c c c k o o o o k c c c c c',
+  'c c c c c k o o i o k c c c c c',
+  'c c c c c k i o i i k c c c c c',
+  'c c c c c k i i i i k c c c c c',
+  'c c c c c k i i i i k c c c c c',
+  'c c c c c c c k c k c c c c c c',
+  'c c c c c c c k c k c c c c c c',
+  '6 6 6 6 6 . . i i i . 6 6 6 6 6',
+  '6 6 6 6 6 . . i i i . 6 6 6 6 6',
+  '6 6 c c c . . i i i . 6 k 9 k 6',
+  '6 6 c c c . . . . . . . c c k 6',
+  '6 6 6 6 6 . . . . . . 6 k k k 6',
+  '4 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6',
+  '1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 . . . 1 1 1 1 1 1 1 1 1 1 1',
+  '1 1 . . . 1 1 1 1 1 1 1 1 1 1 1',
+]);
+c10.ramp(0, 13, 'N', 1, 3); c10.ramp(4, 8, 'N', 6, 3); c10.ramp(4, 7, 'N', 9, 3); // 西の翼→西の中庭（寄り道）
+ c10.ramp(0, 12, 'N', 4, 2);                  // 地面→西の翼
+c10.ramps.push({ x: 13, z: 9, d: 'S', rise: 3, slide: true }, { x: 13, z: 8, d: 'S', rise: 3, slide: true }); // 東の小塔→東の翼
+c10.set(13, 8, 6);
+c10.slab(8, 5, 8, 6, 14, 18);                                            // 時計塔→城への空の橋（下は中庭）
+const C10 = {
+  id: 'c10', name: 'からくり天空城', theme: 'grass', sky: ['#5f7fd8', '#ffd59a'], rim: 0,
+  hint: 'これまでの仕掛けが全部。観覧車でどこへ行くか、赤と青のスイッチをいつ踏むか、順番を考えよう',
+  map: c10.map(), ramps: c10.ramps, over: c10.over,
+  alt: ['8,0', '9,0', '9,1', '7,2'],
+  wheels: [{ x: 8, z: 10, y: 12, r: 3, axis: 'x', n: 4, period: 20 }],
+  items: [
+    { t: 'S', x: 6, z: 14 }, { t: 'G', x: 6, z: 0 },
+    { t: 'B', g: 'a', tog: true, x: 0, z: 8 }, { t: 'B', g: 'a', tog: true, x: 7, z: 7 },
+    ...[[1, 12, 1], [2, 12, 2], [3, 12, 3], [4, 12, 4], [4, 11, 5]].map(([x, z, up]) => ({ t: 'P', g: 'a', up, x, z })),
+    ...[5, 6, 7, 8, 9, 10].map((x) => ({ t: 'F', x, z: 12 })),
+    { t: 'B', g: 'b', tog: true, x: 13, z: 10 }, { t: 'W', id: 1, g: 'b', x: 15, z: 8 }, { t: 'W', id: 1, g: 'b', x: 15, z: 1 },
+    { t: 'X', g: 'a', x: 8, z: 4 }, { t: 'K', x: 13, z: 1 }, { t: 'L', x: 8, z: 2 },
+    { t: 'V', x: 8, z: 5, d: 'S', l: 18 }, { t: 'V', x: 8, z: 6, d: 'S', l: 18 },
+    { t: 'c', x: 1, z: 1 }, { t: 'c', x: 15, z: 12 }, { t: 'c', x: 7, z: 0 },
+  ],
+  decor: [
+    { t: 'tree', x: 15, z: 15 }, { t: 'flowers', x: 8, z: 15 }, { t: 'grass', x: 10, z: 15 }, { t: 'tree', x: 12, z: 14 },
+    { t: 'tree', x: 0, z: 7 }, { t: 'flowers', x: 3, z: 8 }, { t: 'grass', x: 1, z: 10 },
+    { t: 'tree', x: 15, z: 7 }, { t: 'flowers', x: 11, z: 8 }, { t: 'grass', x: 14, z: 12 },
+    { t: 'tree', x: 0, z: 0 }, { t: 'flowers', x: 3, z: 3 }, { t: 'grass', x: 12, z: 3 }, { t: 'tree', x: 15, z: 6 }, { t: 'flowers', x: 4, z: 6 },
+    { t: 'flowers', x: 9, z: 3 }, { t: 'grass', x: 6, z: 4 },
+  ],
+  lifts: [{ a: [8, 1], b: [8, 1], level: 18, level2: 24, period: 7 }],
+  enemies: [{ type: 'spike', a: [1, 8], b: [4, 8], level: 6, speed: 1.3 }, { type: 'saw', a: [10, 5], b: [15, 5], level: 12, speed: 1.6 }],
+};
+
 export const COURSES = [
   C1,
   C2,
@@ -307,4 +498,8 @@ export const COURSES = [
     lifts: [],
     enemies: [{ type: 'saw', a: [5, 6], b: [7, 6], level: 5, speed: 1.3 }, { type: 'spike', a: [11, 5], b: [11, 1], level: 15, speed: 1.3 }],
   },
+  C7,
+  C8,
+  C9,
+  C10,
 ];

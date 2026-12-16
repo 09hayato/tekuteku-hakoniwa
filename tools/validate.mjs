@@ -17,8 +17,14 @@ for (const c of COURSES) {
   const overs = new Map(); for (const o of c.over || []) { const k = o.x + ',' + o.z; if (!overs.has(k)) overs.set(k, []); overs.get(k).push(o); }
   const itemLv = (i) => i.l ?? lvl(i.x, i.z);
   const DIR = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
-  const ramps = new Map(); for (const r of c.ramps || []) ramps.set(r.x + ',' + r.z, { d: DIR[r.d], rise: r.rise || 2 });
+  const ramps = new Map(); for (const r of c.ramps || []) ramps.set(r.x + ',' + r.z, { d: DIR[r.d], rise: r.rise || 2, slide: !!r.slide });
   const liftLv = new Map(), links = [];
+  for (const w of c.wheels || []) { // 観覧車：下・上・左右の4か所で乗り降りできるエレベーターとして扱う
+    const r2 = w.r * 2, ax = w.axis === 'z' ? [0, 1] : [1, 0];
+    const stops = [[w.x, w.z, w.y - r2], [w.x, w.z, w.y + r2], [w.x - ax[0] * w.r, w.z - ax[1] * w.r, w.y], [w.x + ax[0] * w.r, w.z + ax[1] * w.r, w.y]];
+    for (const [x, z, lv] of stops) { const k = x + ',' + z; liftLv.set(k, [...new Set([...(liftLv.get(k) || []), lv])]); }
+    for (const p of stops) for (const q of stops) if (p !== q) links.push([p.join(','), q.join(',')]);
+  }
   for (const l of c.lifts) {
     const lv = [l.level, l.level2 ?? l.level], cells = [l.a, l.b].map((p) => p[0] + ',' + p[1]);
     for (const k of cells) liftLv.set(k, [...new Set([...(liftLv.get(k) || []), ...lv])]);
@@ -49,30 +55,35 @@ for (const c of COURSES) {
   };
   const key = (x, z, l, st) => `${x},${z},${l},${st.m},${st.k},${st.d}`;
   // 1歩で行ける状態の一覧: [x, z, 高さ, 状態, スイッチを踏んだか]
+  // 1歩ぶんの移動：(x,z,l) から (dx,dz) へ。結果は [x, z, 高さ, 状態, スイッチを踏んだか] の配列
+  const step = (x, z, l, st, dx, dz, depth = 0) => {
+    const out = [], nx = x + dx, nz = z + dz;
+    const sp = overs.get(nx + ',' + nz) || [];
+    if (sp.some((o) => o.bot <= l + 1 && o.top >= l + 2)) return out; // 空中の足場に体がぶつかる
+    let cand = [...levelsOf(nx, nz, st), ...sp.map((o) => o.top)].filter((v) => v - l <= 1)
+      .filter((v) => !sp.some((o) => o.top > v && o.bot < v + 2)); // 天井が低すぎる所には立てない
+    const rp = ramps.get(nx + ',' + nz);
+    if (rp && rp.d[0] === dx && rp.d[1] === dz) cand = rp.slide ? [] : cand.filter((v) => v === lvl(nx, nz)); // 坂を下から（すべり台はのぼれない）
+    else if (rp && rp.d[0] === -dx && rp.d[1] === -dz) cand = cand.filter((v) => v === lvl(nx, nz) + rp.rise); // 坂を上から
+    else if (rp) cand = l >= lvl(nx, nz) + rp.rise - 1 ? [lvl(nx, nz) + rp.rise] : [];             // 坂の横からは高い方からだけ
+    else if (!liftLv.has(nx + ',' + nz) && cand.length) cand = [Math.max(...cand)]; // 落ちる時はいちばん上の床に着く
+    for (const nl of cand) {
+      const ns = enter(nx, nz, st, nl); const it0 = cellItem.get(nx + ',' + nz);
+      const it = it0 && (it0.t !== 'W' || nl === itemLv(it0)) ? it0 : null;
+      if (rp && rp.slide && depth < 20) { // すべり台：下の端までずるずる流されて、下のマスに出る
+        out.push(...step(nx, nz, lvl(nx, nz), ns, -rp.d[0], -rp.d[1], depth + 1));
+      } else if (it && it.t === 'W' && (!it.g || (ns.m & bit(it.g)))) { // ワープ土管：相手の土管へ
+        const to = c.items.find((o) => o.t === 'W' && o.id === it.id && o !== it);
+        out.push([to.x, to.z, lvl(to.x, to.z), ns, 0]);
+      } else out.push([nx, nz, nl, ns, it && it.t === 'B' && nl === itemLv(it) ? 1 : 0]);
+    }
+    return out;
+  };
   const moves = (x, z, l, st) => {
     const out = [];
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx, nz = z + dz;
-      const sp = overs.get(nx + ',' + nz) || [];
-      if (sp.some((o) => o.bot <= l + 1 && o.top >= l + 2)) continue; // 空中の足場に体がぶつかる
-      let cand = [...levelsOf(nx, nz, st), ...sp.map((o) => o.top)].filter((v) => v - l <= 1)
-        .filter((v) => !sp.some((o) => o.top > v && o.bot < v + 2)); // 天井が低すぎる所には立てない
-      const rp = ramps.get(nx + ',' + nz);
-      if (rp && rp.d[0] === dx && rp.d[1] === dz) cand = cand.filter((v) => v === lvl(nx, nz));                 // 坂を下から
-      else if (rp && rp.d[0] === -dx && rp.d[1] === -dz) cand = cand.filter((v) => v === lvl(nx, nz) + rp.rise); // 坂を上から
-      else if (rp) cand = l >= lvl(nx, nz) + rp.rise - 1 ? [lvl(nx, nz) + rp.rise] : [];             // 坂の横からは高い方からだけ
-      else if (!liftLv.has(nx + ',' + nz) && cand.length) cand = [Math.max(...cand)]; // 落ちる時はいちばん上の床に着く
-      for (const nl of cand) {
-        const ns = enter(nx, nz, st, nl); const it0 = cellItem.get(nx + ',' + nz);
-        const it = it0 && (it0.t !== 'W' || nl === itemLv(it0)) ? it0 : null;
-        if (it && it.t === 'W' && (!it.g || (ns.m & bit(it.g)))) { // ワープ土管：相手の土管へ
-          const to = c.items.find((o) => o.t === 'W' && o.id === it.id && o !== it);
-          out.push([to.x, to.z, lvl(to.x, to.z), ns, 0]);
-        } else out.push([nx, nz, nl, ns, it && it.t === 'B' && nl === itemLv(it) ? 1 : 0]);
-      }
-    }
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) out.push(...step(x, z, l, st, dx, dz));
     for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); out.push([bx, bz, bl, st, 0]); }
-    const rp = ramps.get(x + ',' + z); if (rp) { const b0 = lvl(x, z), nl = l === b0 ? b0 + rp.rise : b0; out.push([x, z, nl, enter(x, z, st, nl), 0]); } // 坂をのぼる・くだる
+    const rp = ramps.get(x + ',' + z); if (rp && !rp.slide) { const b0 = lvl(x, z), nl = l === b0 ? b0 + rp.rise : b0; out.push([x, z, nl, enter(x, z, st, nl), 0]); } // 坂をのぼる・くだる
     return out;
   };
   const flood = (start) => { // 返り値: Map(状態キー -> {距離, スイッチ回数})

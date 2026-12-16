@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216i';
+const VERSION = '20261216j';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -13,14 +13,17 @@ const $ = (id) => document.getElementById(id);
 const STEP = 0.55;      // 登れる段差（半ブロック=0.5まで）
 const R = 0.25;         // キャラの半径
 const SPEED = 2.3;
+const SLIDE_SPEED = 4.2; // すべり台の坂で流される速さ（歩くより速いのでのぼれない）
 const MODELS = ['block-grass', 'block-grass-low', 'block-snow', 'block-snow-low', 'tree', 'tree-pine', 'tree-snow',
   'tree-pine-snow', 'rocks', 'flowers', 'grass', 'sign', 'crate', 'jewel', 'key', 'lock', 'flag', 'star',
   'button-round', 'block-moving', 'spike-block', 'platform-fortified', 'stones', 'plant', 'mushrooms', 'hedge',
-  'fence-low-straight', 'barrel', 'flowers-tall', 'conveyor-belt', 'saw', 'pipe', 'block-moving-blue'];
+  'fence-low-straight', 'barrel', 'flowers-tall', 'conveyor-belt', 'saw', 'pipe', 'block-moving-blue',
+  'block-grass-large-slope-narrow', 'block-grass-large-slope-steep-narrow', 'block-snow-large-slope-narrow', 'block-snow-large-slope-steep-narrow'];
 const GROUP_COLOR = { a: 0xff6b6b, b: 0x5aa0ff, c: 0xffd23f };
 const GROUP_NAME = { a: '赤', b: '青', c: '黄' };
+const CRUMBLE = new THREE.Color(0xd9a35f);
 function tint(o, g) { // 色グループの色にそめる（マテリアルは複製）
-  o.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.set(GROUP_COLOR[g]).lerp(new THREE.Color(0xffffff), 0.25); } });
+  o.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.set(g === 'crumble' ? CRUMBLE : GROUP_COLOR[g]).lerp(new THREE.Color(0xffffff), 0.25); } });
   return o;
 }
 const pillarGeo = new THREE.BoxGeometry(0.96, 1, 0.96).translate(0, 0.5, 0);
@@ -34,12 +37,15 @@ const warpHoleMat = new THREE.MeshBasicMaterial({ color: 0x1b1430 });
 const warpLidGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.06, 20);
 const warpSwirlGeo = new THREE.RingGeometry(0.12, 0.3, 20, 1, 0, Math.PI * 1.4).rotateX(-Math.PI / 2);
 const warpSwirlMat = new THREE.MeshBasicMaterial({ color: 0xbfa6ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+const wheelMat = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
+const wheelHubMat = new THREE.MeshLambertMaterial({ color: 0xe85d5d });
+const slideMat = new THREE.MeshLambertMaterial({ color: 0x9fdcff, emissive: 0x1d4a66 });
 const DIRS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const CONV_YAW = 0, CONV_SPEED = 1.5;
 const BLOCKING = new Set(['tree', 'pine', 'rocks', 'crate']);
 const THEME = {
-  grass: { block: 'block-grass', low: 'block-grass-low', tree: 'tree', pine: 'tree-pine' },
-  snow: { block: 'block-snow', low: 'block-snow-low', tree: 'tree-snow', pine: 'tree-pine-snow' },
+  grass: { block: 'block-grass', low: 'block-grass-low', tree: 'tree', pine: 'tree-pine', slope: 'block-grass-large-slope-narrow', steep: 'block-grass-large-slope-steep-narrow' },
+  snow: { block: 'block-snow', low: 'block-snow-low', tree: 'tree-snow', pine: 'tree-pine-snow', slope: 'block-snow-large-slope-narrow', steep: 'block-snow-large-slope-steep-narrow' },
 };
 
 // ---------- three 基本 ----------
@@ -183,44 +189,6 @@ function disposeCourse() {
   C = null;
 }
 
-// 坂のくさび形。上面は草（雪）ブロックの上面の色、側面は土の色（Kenney の colormap から同じ色を拾う）
-const paletteUV = {};
-function blockUVs(name) {
-  if (paletteUV[name]) return paletteUV[name];
-  let top = null, side = null, mat = null;
-  models[name].traverse((o) => {
-    if (!o.isMesh || top) return;
-    const n = o.geometry.attributes.normal, uv = o.geometry.attributes.uv, pz = o.geometry.attributes.position;
-    let bestY = -1e9, lowY = 1e9;
-    for (let i = 0; i < n.count; i++) {
-      if (n.getY(i) > 0.95 && pz.getY(i) > bestY) { bestY = pz.getY(i); top = [uv.getX(i), uv.getY(i)]; }
-      if (Math.abs(n.getX(i)) > 0.95 && pz.getY(i) < lowY) { lowY = pz.getY(i); side = [uv.getX(i), uv.getY(i)]; }
-    }
-    mat = o.material;
-  });
-  return (paletteUV[name] = { top, side, mat });
-}
-function buildRamps(def, th) {
-  const { top, side, mat } = blockUVs(th.block);
-  const pos = [], uv = [], nor = [];
-  const tri = (a, b, c, u) => { for (const p of [a, b, c]) { pos.push(...p); uv.push(...u); } };
-  for (const r of def.ramps) {
-    const [dx, dz] = DIRS[r.d], base = parseInt(def.map[r.z][r.x], 36) * 0.5, rise = (r.rise || 2) * 0.5;
-    // ローカル：u=のぼる向き(-0.5→0.5)、v=横(-0.5→0.5)
-    const P = (u, v, y) => [r.x + u * dx - v * dz, y, r.z + u * dz + v * dx];
-    const l0 = P(-0.5, -0.5, base), l1 = P(-0.5, 0.5, base), h0 = P(0.5, -0.5, base + rise), h1 = P(0.5, 0.5, base + rise);
-    const b0 = P(0.5, -0.5, base), b1 = P(0.5, 0.5, base);
-    tri(l0, h1, h0, top); tri(l0, l1, h1, top);        // 上面
-    tri(l0, h0, b0, side); tri(l1, b1, h1, side);      // 横の三角
-    tri(b0, h0, h1, side); tri(b0, h1, b1, side);      // うしろ
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.computeVertexNormals();
-  const m = new THREE.Mesh(g, mat); m.frustumCulled = false;
-  return m;
-}
 function buildCourse(def) {
   disposeCourse();
   const th = THEME[def.theme];
@@ -234,11 +202,11 @@ function buildCourse(def) {
   // 空中の足場（橋・アーチ・トンネルの天井）：同じマスの上に別の床。bot〜top（半段単位）
   for (const o of def.over || []) cells[o.z * W + o.x].over.push({ bot: o.bot * 0.5, top: o.top * 0.5 });
   // 坂：d の向きに rise 段（半段単位）のぼる。マスの低い端が map の高さ
-  for (const r of def.ramps || []) { const [dx, dz] = DIRS[r.d]; cells[r.z * W + r.x].slope = { dx, dz, rise: (r.rise || 2) * 0.5 }; }
+  for (const r of def.ramps || []) { const [dx, dz] = DIRS[r.d]; cells[r.z * W + r.x].slope = { dx, dz, rise: (r.rise || 2) * 0.5, slide: !!r.slide }; }
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
-    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
+    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], crumbles: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
   const buckets = {};
@@ -248,7 +216,7 @@ function buildCourse(def) {
     (buckets[name] = buckets[name] || []).push(m);
   };
   const altSet = new Set(def.alt || []);
-  const isBridge = new Set(def.items.filter((i) => i.t === 'r' || i.t === 'R' || i.t === 'P').map((i) => i.x + ',' + i.z)); // 橋・昇降柱は固定ブロックを置かない
+  const isBridge = new Set(def.items.filter((i) => i.t === 'r' || i.t === 'R' || i.t === 'P' || i.t === 'F').map((i) => i.x + ',' + i.z)); // 橋・昇降柱は固定ブロックを置かない
   for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
     const h = cells[z * W + x].h;
     if (h === -Infinity || isBridge.has(x + ',' + z)) continue;
@@ -268,9 +236,29 @@ function buildCourse(def) {
     place(name, d.x, topOf(d.x, d.z), d.z, rnd(d.x, d.z) * Math.PI * 2, d.t === 'tree' || d.t === 'pine' ? 1 : 1.3);
     if (BLOCKING.has(d.t)) cellAt(d.x, d.z).blocked = true;
   }
-  if (def.ramps && def.ramps.length) group.add(buildRamps(def, th));
+  const slides = [];
+  // 坂：Kenney の坂ブロックを1マスに合わせてのばして置く（地形と同じ質感）
+  const RAMP_YAW = { N: 0, E: -Math.PI / 2, S: Math.PI, W: Math.PI / 2 };
+  for (const r of def.ramps || []) {
+    const rise = (r.rise || 2) * 0.5, steep = rise > 1.01, base = parseInt(def.map[r.z][r.x], 36) * 0.5;
+    const name = r.slide ? 'slide' : steep ? th.steep : th.slope;
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(r.x, base, r.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), RAMP_YAW[r.d]),
+      steep ? new THREE.Vector3(0.93, rise / 1.24, 1 / 1.86) : new THREE.Vector3(0.93, rise / 0.77, 0.5));
+    if (r.slide) slides.push({ m, steep }); else (buckets[name] = buckets[name] || []).push(m);
+  }
   const cliffs = buildCliffs(def, def.theme, (x, z) => isBridge.has(x + ',' + z));
   group.add(cliffs); st.cliffs = cliffs;
+  if (slides.length) { // すべり台の坂：氷のように青白くつやのある坂
+    for (const steep of [false, true]) {
+      const ms = slides.filter((s) => s.steep === steep); if (!ms.length) continue;
+      models[steep ? th.steep : th.slope].traverse((o) => {
+        if (!o.isMesh) return;
+        const im = new THREE.InstancedMesh(o.geometry, slideMat, ms.length);
+        ms.forEach((s, i) => im.setMatrixAt(i, s.m.clone().multiply(o.matrixWorld)));
+        im.frustumCulled = false; group.add(im);
+      });
+    }
+  }
   for (const [name, mats] of Object.entries(buckets)) {
     models[name].traverse((o) => {
       if (!o.isMesh) return;
@@ -326,6 +314,10 @@ function buildCourse(def) {
       o.position.set(it.x, 0, it.z);
       c.h = base + (inv ? up : 0); c.moving = true;
       st.pillars.push({ top, col, cell: c, base, up, inv, g: it.g || 'a', t: inv ? 1 : 0 });
+    } else if (it.t === 'F') { // くずれる床：乗ると少しして落ち、しばらくすると戻る
+      const c = cellAt(it.x, it.z), o = add(th.low, 1); tint(o, 'crumble'); c.moving = true;
+      o.position.set(it.x, c.h - 0.5, it.z);
+      st.crumbles.push({ o, cell: c, x: it.x, z: it.z, y: c.h, t: 0, down: 0, state: 'idle' });
     } else if (it.t === 'W') { // ワープ土管：同じ id の土管へ移動。g があればその色が ON の時だけ通れる
       const c = cellAt(it.x, it.z); c.moving = true; // 土管の上は復帰先にしない
       const o = add('pipe', 1); o.position.set(it.x, c.h - 0.5, it.z); if (it.g) tint(o, it.g);
@@ -340,6 +332,19 @@ function buildCourse(def) {
     const o = add('block-moving', 1); group.add(o);
     st.lifts.push({ o, a: l.a, b: l.b, la: l.level * 0.5, lb: (l.level2 ?? l.level) * 0.5, top: l.level * 0.5, period: l.period,
       x: l.a[0], z: l.a[1], dx: 0, dz: 0, o2: null });
+  }
+  // 観覧車：中心 (x,z)・高さ y（半段）・半径 r マス。axis='x' なら東西の面で回る。ゴンドラは水平のまま
+  for (const w of def.wheels || []) {
+    const hub = new THREE.Group(); hub.position.set(w.x, w.y * 0.5, w.z); if (w.axis === 'z') hub.rotation.y = Math.PI / 2; group.add(hub);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(w.r, 0.07, 6, 40), wheelMat); hub.add(rim);
+    const rim2 = rim.clone(); rim.position.z = 0.45; rim2.position.z = -0.45; hub.add(rim2);
+    for (let i = 0; i < 8; i++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(w.r * 2, 0.06, 0.06), wheelMat); sp.rotation.z = i * Math.PI / 8; sp.position.z = (i % 2 ? 0.45 : -0.45); hub.add(sp); }
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.2, 10).rotateX(Math.PI / 2), wheelHubMat); hub.add(axle);
+    const n = w.n || 4;
+    for (let i = 0; i < n; i++) {
+      const o = add('block-moving', 1); tint(o, w.g || 'c'); o.scale.set(1.4, 1, 1.4); // ゴンドラは少し大きめで乗りやすく
+      st.lifts.push({ o, wheel: w, hub, phase: i / n, x: w.x, z: w.z, top: w.y * 0.5, dx: 0, dz: 0 });
+    }
   }
   for (const e of def.enemies) {
     let o, disc = null;
@@ -375,7 +380,7 @@ function sample(px, pz, y) {
     else if (o.bot < y + HEAD) return Infinity;
   }
   if (h !== Infinity) for (const l of C.lifts) {
-    if (Math.abs(px - l.x) <= 0.5 && Math.abs(pz - l.z) <= 0.5) h = Math.max(h, l.top);
+    { const hw = l.wheel ? 0.7 : 0.5; if (Math.abs(px - l.x) <= hw && Math.abs(pz - l.z) <= hw && !(y !== undefined && l.top - 0.3 >= y + HEAD)) h = Math.max(h, l.top); } // 頭より上を通る床は無視
   }
   return h;
 }
@@ -388,7 +393,7 @@ function groundAt(x, z, y) {
     if (h <= y + STEP && h > g) g = h;
   }
   for (const l of C.lifts) {
-    if (Math.abs(x - l.x) <= 0.5 + R * 0.5 && Math.abs(z - l.z) <= 0.5 + R * 0.5 && Math.abs(l.top - g) < 1e-6) lift = l;
+    { const hw = l.wheel ? 0.7 : 0.5; if (Math.abs(x - l.x) <= hw + R * 0.5 && Math.abs(z - l.z) <= hw + R * 0.5 && Math.abs(l.top - g) < 1e-6) lift = l; }
   }
   return { g, lift };
 }
@@ -526,6 +531,13 @@ function update(dt) {
   C.time += dt; P.inv = Math.max(0, P.inv - dt);
   // 動く床・トゲ
   for (const l of C.lifts) {
+    if (l.wheel) { // 観覧車のゴンドラ
+      const w = l.wheel, a = (C.time / w.period + l.phase) * Math.PI * 2 * (w.dir || 1);
+      const off = Math.cos(a) * w.r, nx = w.axis === 'z' ? w.x : w.x + off, nz = w.axis === 'z' ? w.z + off : w.z;
+      l.dx = nx - l.x; l.dz = nz - l.z; l.x = nx; l.z = nz; l.top = w.y * 0.5 + Math.sin(a) * w.r;
+      l.o.position.set(nx, l.top - 0.3, nz); l.hub.rotation.z = C.time / w.period * Math.PI * 2 * (w.dir || 1);
+      continue;
+    }
     const k = 0.5 - 0.5 * Math.cos(C.time * Math.PI * 2 / l.period);
     const nx = l.a[0] + (l.b[0] - l.a[0]) * k, nz = l.a[1] + (l.b[1] - l.a[1]) * k;
     l.dx = nx - l.x; l.dz = nz - l.z; l.x = nx; l.z = nz;
@@ -592,6 +604,22 @@ function update(dt) {
     }
   }
 
+  // すべり台の坂：下へ流される（歩いてものぼれない）
+  if (!hurting) {
+    const sc = C.cellAt(Math.round(P.x), Math.round(P.z));
+    if (sc && sc.slope && sc.slope.slide && P.y <= sample(P.x, P.z, P.y) + 0.12) {
+      const nx = P.x - sc.slope.dx * SLIDE_SPEED * dt, nz = P.z - sc.slope.dz * SLIDE_SPEED * dt;
+      if (canStand(nx, nz, P.y)) { P.x = nx; P.z = nz; } P.sliding = 0.25;
+    }
+    if (P.sliding > 0) { P.sliding -= dt; if (!(sc && sc.slope && sc.slope.slide)) { const nx = P.x - (P.slideDx || 0) * dt, nz = P.z - (P.slideDz || 0) * dt; if (canStand(nx, nz, P.y)) { P.x = nx; P.z = nz; } } else { P.slideDx = sc.slope.dx * SLIDE_SPEED * 0.6; P.slideDz = sc.slope.dz * SLIDE_SPEED * 0.6; } }
+  }
+  // くずれる床
+  for (const f of C.crumbles) {
+    const on = !f.cell.hidden && Math.abs(P.x - f.x) < 0.5 + R && Math.abs(P.z - f.z) < 0.5 + R && Math.abs(P.y - f.y) < 0.1;
+    if (f.state === 'idle' && on) { f.state = 'shake'; f.t = 0; beep(200, 0.15, 'square', 0.05, 160); }
+    if (f.state === 'shake') { f.t += dt; f.o.position.x = f.x + Math.sin(f.t * 60) * 0.04; if (f.t > 0.55) { f.state = 'fall'; f.t = 0; f.cell.hidden = true; } }
+    else if (f.state === 'fall') { f.t += dt; f.o.position.set(f.x, f.y - 0.5 - f.t * f.t * 9, f.z); f.o.visible = f.t < 0.9; if (f.t > 3.2 && !(Math.abs(P.x - f.x) < 0.5 + R && Math.abs(P.z - f.z) < 0.5 + R && P.y < f.y + 0.9 && P.y > f.y - 1)) { f.state = 'idle'; f.cell.hidden = false; f.o.visible = true; f.o.position.set(f.x, f.y - 0.5, f.z); } }
+  }
   // 重力・段差
   const { g, lift } = groundAt(P.x, P.z, P.y);
   P.lift = lift;
