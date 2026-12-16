@@ -1,8 +1,11 @@
 // てくてく箱庭：ジャンプできないキャラで小さな箱庭を歩き回るゲーム本体
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { COURSES } from './courses.js';
-import { buildScenery, buildCliffs } from './scenery.js';
+// 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
+const VERSION = '20261216d';
+const V = new URL(import.meta.url).search;
+const { COURSES } = await import('./courses.js' + V);
+const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
 
 const $ = (id) => document.getElementById(id);
 const STEP = 0.55;      // 登れる段差（半ブロック=0.5まで）
@@ -550,6 +553,7 @@ function frame(now) {
 }
 
 // ---------- 起動 ----------
+$('ver').textContent = 'ver. ' + VERSION;
 loadModels().then(() => {
   mode = 'title'; show('ovTitle');
   // 画面は暗くならない軽い背景として、タイトルでも1面を表示

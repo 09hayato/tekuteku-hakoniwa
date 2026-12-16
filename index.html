@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#bfe6ff">
+<meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
 <title>てくてく箱庭</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:none}
@@ -52,10 +53,10 @@ button:disabled{background:#bbb;box-shadow:0 4px 0 #888}
 <div id="hurt"></div>
 <div id="fade"></div>
 <div class="ov on" id="ovLoad"><p>よみこみ中…</p></div>
-<div class="ov" id="ovTitle"><h1>てくてく箱庭</h1><p class="sub">ジャンプできない どんぐり隊員の おさんぽ冒険</p><button id="bStart">はじめる</button></div>
+<div class="ov" id="ovTitle"><h1>てくてく箱庭</h1><p class="sub">ジャンプできない どんぐり隊員の おさんぽ冒険</p><button id="bStart">はじめる</button><p class="sub" id="ver" style="font-size:13px"></p></div>
 <div class="ov" id="ovSel"><h1 style="font-size:34px">コースをえらぶ</h1><div class="row" id="selList"></div></div>
 <div class="ov" id="ovPause"><h1 style="font-size:34px">ひとやすみ</h1><div class="row"><button id="bResume">つづける</button><button class="sec" id="bRetry">やりなおす</button><button class="sec" id="bSel">コース選択</button></div></div>
 <div class="ov" id="ovClear"><h1 style="font-size:40px">コースクリア！</h1><p id="clrInfo" style="font-size:22px"></p><div class="row"><button id="bNext">つぎのコース</button><button class="sec" id="bAgain">もういちど</button><button class="sec" id="bSel2">コース選択</button></div></div>
-<script type="module" src="game.js"></script>
+<script type="module">import(`./game.js?v=${Date.now()}`).catch((e) => { document.querySelector("#ovLoad p").textContent = "よみこみに失敗しました: " + e; });</script>
 </body>
 </html>
