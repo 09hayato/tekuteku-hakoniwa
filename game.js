@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216k';
+const VERSION = '20261216l';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -13,12 +13,13 @@ const $ = (id) => document.getElementById(id);
 const STEP = 0.55;      // 登れる段差（半ブロック=0.5まで）
 const R = 0.25;         // キャラの半径
 const SPEED = 2.3;
+const CLIMB = 1.6;       // はしごをのぼる速さ
 const SLIDE_SPEED = 4.2; // すべり台の坂で流される速さ（歩くより速いのでのぼれない）
 const MODELS = ['block-grass', 'block-grass-low', 'block-snow', 'block-snow-low', 'tree', 'tree-pine', 'tree-snow',
   'tree-pine-snow', 'rocks', 'flowers', 'grass', 'sign', 'crate', 'jewel', 'key', 'lock', 'flag', 'star',
   'button-round', 'block-moving', 'spike-block', 'platform-fortified', 'stones', 'plant', 'mushrooms', 'hedge',
   'fence-low-straight', 'barrel', 'flowers-tall', 'conveyor-belt', 'saw', 'pipe', 'block-moving-blue',
-  'block-grass-large-slope-narrow', 'block-grass-large-slope-steep-narrow', 'block-snow-large-slope-narrow', 'block-snow-large-slope-steep-narrow'];
+  'block-grass-large-slope-narrow', 'block-grass-large-slope-steep-narrow', 'block-snow-large-slope-narrow', 'block-snow-large-slope-steep-narrow', 'ladder', 'ladder-long'];
 const GROUP_COLOR = { a: 0xff6b6b, b: 0x5aa0ff, c: 0xffd23f };
 const GROUP_NAME = { a: '赤', b: '青', c: '黄' };
 const CRUMBLE = new THREE.Color(0xd9a35f);
@@ -206,7 +207,7 @@ function buildCourse(def) {
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
   const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
-    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], crumbles: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
+    time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], ladders: [], crumbles: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
   const buckets = {};
@@ -314,6 +315,18 @@ function buildCourse(def) {
       o.position.set(it.x, 0, it.z);
       c.h = base + (inv ? up : 0); c.moving = true;
       st.pillars.push({ top, col, cell: c, base, up, inv, g: it.g || 'a', t: inv ? 1 : 0 });
+    } else if (it.t === 'H') { // はしご：d の向きの壁にかかる。壁の上（top 半段、省略時は壁のマスの高さ）までのぼれる
+      const [dx, dz] = DIRS[it.d], c = cellAt(it.x, it.z), wc = cellAt(it.x + dx, it.z + dz);
+      const base = c.h, top = it.top != null ? it.top * 0.5 : wc.h, hgt = top - base;
+      const n = Math.max(1, Math.round(hgt)), seg = hgt / n;
+      const lg = new THREE.Group(); lg.position.set(it.x + dx * 0.42, base, it.z + dz * 0.42); group.add(lg);
+      for (let k = 0; k < n; k++) {
+        const o = add('ladder', 1); lg.add(o); o.scale.set(1.1, seg, 1);
+        o.position.set(0, k * seg, 0); o.rotation.y = dx ? Math.PI / 2 : 0;
+        if (it.g) tint(o, it.g);
+      }
+      c.moving = true; // はしごの下は復帰先にしない
+      st.ladders.push({ x: it.x, z: it.z, dx, dz, base, top, g: it.g || null, o: lg, t: it.g ? 0 : 1 }); // g つきは色のスイッチ ON の時だけ下りてくる
     } else if (it.t === 'F') { // くずれる床：乗ると少しして落ち、しばらくすると戻る
       const c = cellAt(it.x, it.z), o = add(th.low, 1); tint(o, 'crumble'); c.moving = true;
       o.position.set(it.x, c.h - 0.5, it.z);
@@ -492,7 +505,7 @@ function startCourse(i) {
   hint(def.hint ? def.hint : def.id === 'c1' ? 'ジャンプはできない。段差は半ブロックまで。高い階段をのぼって、てっぺんの旗をめざそう' : 'エレベーターとリフトで山頂へ。カギ・ボタン・トゲに注意');
   mode = 'play'; show(null);
 }
-function unlocked(i) { return i === 0 || !!save[COURSES[i - 1].id]; }
+function unlocked() { return true; } // どのステージからでも遊べる
 function openSelect() {
   mode = 'select';
   const box = $('selList'); box.innerHTML = '';
@@ -579,6 +592,23 @@ function update(dt) {
     if (P.hurt <= 0) { respawn(); toast('もういちど！'); }
   }
 
+  // はしご：壁の方へ押すとのぼる・反対へ押すとおりる（はしごの途中では横に動かない）
+  P.climb = false;
+  const lad = !hurting && C.ladders.find((l) => l.x === Math.round(P.x) && l.z === Math.round(P.z) && l.t > 0.95);
+  if (lad) {
+    const along = mx * lad.dx + mz * lad.dz;
+    if (P.y > lad.base + 0.02 || (along > 0.3 && P.y < lad.top - 0.02)) {
+      P.climb = true; P.vy = 0; P.face = Math.atan2(lad.dx, lad.dz);
+      if (along > 0.3) P.y = Math.min(lad.top, P.y + CLIMB * dt);
+      else if (along < -0.3) P.y = Math.max(lad.base, P.y - CLIMB * dt);
+      P.walk = Math.abs(along) > 0.3 ? P.walk + dt * 11 : 0;
+      const fx = lad.x + lad.dx * 0.18, fz = lad.z + lad.dz * 0.18; // はしごの前に寄せる
+      if (!lad.dx) P.x += (lad.x - P.x) * Math.min(1, dt * 10); else if (!(along > 0.3 && lad.top - P.y <= 0.5)) P.x += (fx - P.x) * Math.min(1, dt * 10);
+      if (!lad.dz) P.z += (lad.z - P.z) * Math.min(1, dt * 10); else if (!(along > 0.3 && lad.top - P.y <= 0.5)) P.z += (fz - P.z) * Math.min(1, dt * 10);
+      if (along > 0.3 && lad.top - P.y <= 0.5) { mx = lad.dx; mz = lad.dz; } else { mx = 0; mz = 0; } // てっぺん近くでは壁の上へ歩ける
+    }
+  }
+
   // 移動（壁ずり）
   if (mx || mz) {
     const sp = SPEED * dt;
@@ -593,7 +623,7 @@ function update(dt) {
       P.face += d * Math.min(1, dt * 14);
       P.walk += dt * 11;
     }
-  } else P.walk = 0;
+  } else if (!P.climb) P.walk = 0;
 
   // ベルトコンベア
   if (!hurting && C.conv.size) {
@@ -623,7 +653,8 @@ function update(dt) {
   // 重力・段差
   const { g, lift } = groundAt(P.x, P.z, P.y);
   P.lift = lift;
-  if (g > P.y + 1e-4 && g !== -Infinity) { P.y = Math.min(g, P.y + 10 * dt); P.vy = 0; P.grounded = true; }
+  if (P.climb) { P.grounded = false; }
+  else if (g > P.y + 1e-4 && g !== -Infinity) { P.y = Math.min(g, P.y + 10 * dt); P.vy = 0; P.grounded = true; }
   else if (P.y > g + 1e-4) {
     P.vy -= 24 * dt; P.y += P.vy * dt;
     if (P.y <= g) { P.y = g; P.vy = 0; P.grounded = true; } else P.grounded = false;
@@ -683,6 +714,10 @@ function update(dt) {
     if (pl.t !== want) pl.t += Math.sign(want - pl.t) * Math.min(Math.abs(want - pl.t), dt * 2.2 / pl.up);
     const h = pl.base + pl.up * pl.t; pl.cell.h = h;
     pl.top.position.y = h - 0.5; pl.col.position.y = -1; pl.col.scale.y = Math.max(0.01, h - 0.5 + 1);
+  }
+  for (const l of C.ladders) if (l.g) { // 色のはしご：ON で上からのびてくる
+    const want = C.groups[l.g] ? 1 : 0; l.t += Math.sign(want - l.t) * Math.min(Math.abs(want - l.t), dt * 2.5);
+    l.o.visible = l.t > 0.01; l.o.scale.y = Math.max(0.01, l.t); l.o.position.y = l.base + (l.top - l.base) * (1 - l.t);
   }
   for (const w of C.warps) {
     w.on = !w.g || !!C.groups[w.g];

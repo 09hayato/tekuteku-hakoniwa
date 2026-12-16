@@ -10,7 +10,7 @@ for (const c of COURSES) {
   const lvl = (x, z) => (x < 0 || z < 0 || x >= W || z >= H || c.map[z][x] === '.') ? null : parseInt(c.map[z][x], 36);
   const at = (t) => c.items.filter((i) => i.t === t);
   const blocked = new Set(c.decor.filter((d) => BLOCK.has(d.t)).map((d) => d.x + ',' + d.z));
-  const groups = [...new Set(c.items.filter((i) => 'BrRxXP'.includes(i.t) || (i.t === 'W' && i.g)).map((i) => i.g || 'a'))];
+  const groups = [...new Set(c.items.filter((i) => 'BrRxXP'.includes(i.t) || ((i.t === 'W' || i.t === 'H') && i.g)).map((i) => i.g || 'a'))];
   const bit = (g) => 1 << groups.indexOf(g);
   const cellItem = new Map(); for (const i of c.items) if ('BrRxXLKPW'.includes(i.t)) cellItem.set(i.x + ',' + i.z, i);
   const lock = at('L')[0];
@@ -24,6 +24,10 @@ for (const c of COURSES) {
     const stops = [[w.x, w.z, w.y - r2], [w.x, w.z, w.y + r2], [w.x - ax[0] * w.r, w.z - ax[1] * w.r, w.y], [w.x + ax[0] * w.r, w.z + ax[1] * w.r, w.y]];
     for (const [x, z, lv] of stops) { const k = x + ',' + z; liftLv.set(k, [...new Set([...(liftLv.get(k) || []), lv])]); }
     for (const p of stops) for (const q of stops) if (p !== q) links.push([p.join(','), q.join(',')]);
+  }
+  for (const h of c.items.filter((i) => i.t === 'H')) { // はしご：下のマス ↔ 壁の上
+    const [dx, dz] = DIR[h.d], wx = h.x + dx, wz = h.z + dz, top = h.top ?? lvl(wx, wz);
+    links.push([`${h.x},${h.z},${lvl(h.x, h.z)}`, `${wx},${wz},${top}`, h.g], [`${wx},${wz},${top}`, `${h.x},${h.z},${lvl(h.x, h.z)}`, h.g]);
   }
   for (const l of c.lifts) {
     const lv = [l.level, l.level2 ?? l.level], cells = [l.a, l.b].map((p) => p[0] + ',' + p[1]);
@@ -82,7 +86,7 @@ for (const c of COURSES) {
   const moves = (x, z, l, st) => {
     const out = [];
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) out.push(...step(x, z, l, st, dx, dz));
-    for (const [a, b] of links) if (a === `${x},${z},${l}`) { const [bx, bz, bl] = b.split(',').map(Number); out.push([bx, bz, bl, st, 0]); }
+    for (const [a, b, lg] of links) if (a === `${x},${z},${l}` && (!lg || (st.m & bit(lg)))) { const [bx, bz, bl] = b.split(',').map(Number); out.push([bx, bz, bl, st, 0]); }
     const rp = ramps.get(x + ',' + z); if (rp && !rp.slide) { const b0 = lvl(x, z), nl = l === b0 ? b0 + rp.rise : b0; out.push([x, z, nl, enter(x, z, st, nl), 0]); } // 坂をのぼる・くだる
     return out;
   };
