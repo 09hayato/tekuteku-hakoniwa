@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { COURSES } from './courses.js';
+import { buildScenery } from './scenery.js';
 
 const $ = (id) => document.getElementById(id);
 const STEP = 0.55;      // 登れる段差（半ブロック=0.5まで）
@@ -29,9 +30,14 @@ scene.add(sun);
 
 // ---------- 読み込み ----------
 const models = {};
-const BODY_GEO = new THREE.BoxGeometry(0.98, 1, 0.98);
+const BODY_GEO = new THREE.BoxGeometry(0.98, 1, 0.98, 1, 3, 1);
+{ // 下ほど暗くして、水ぎわに向かって落ち着いた色にする
+  const p = BODY_GEO.attributes.position, c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const k = 0.62 + 0.38 * (p.getY(i) + 0.5); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = k; }
+  BODY_GEO.setAttribute('color', new THREE.BufferAttribute(c, 3));
+}
 const bodyMats = {};
-const bodyMat = (t) => bodyMats[t] || (bodyMats[t] = new THREE.MeshLambertMaterial({ color: 0xc9805a }));
+const bodyMat = (t) => bodyMats[t] || (bodyMats[t] = new THREE.MeshLambertMaterial({ color: 0xc9805a, vertexColors: true }));
 const matCache = new Map();
 function toLambert(m) {
   if (!matCache.has(m)) matCache.set(m, new THREE.MeshLambertMaterial({ map: m.map, side: THREE.DoubleSide }));
@@ -49,7 +55,8 @@ async function loadModels() {
 // ---------- 仮キャラ（どんぐり隊員）。のちに Blender + Mixamo の本番モデルへ差し替える ----------
 function makeHero() {
   const g = new THREE.Group();
-  const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const mats = [];
+  const lam = (c) => { const m = new THREE.MeshLambertMaterial({ color: c }); mats.push(m); return m; };
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), lam(0xffe9c4));
   body.scale.set(1, 1.1, 1); body.position.y = 0.3; g.add(body);
   const cap = new THREE.Mesh(new THREE.SphereGeometry(0.235, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), lam(0xa0652d));
@@ -69,7 +76,13 @@ function makeHero() {
     f.scale.set(1, 0.7, 1.4); f.position.set(sx * 0.1, 0.05, 0.02); g.add(f); feet.push(f);
   }
   g.userData.feet = feet; g.userData.body = body;
-  const root = new THREE.Group(); root.add(g); root.userData.inner = g;
+  // ダメージ時にあたまの上を回る星
+  const stars = new THREE.Group(); stars.visible = false;
+  const sm = new THREE.MeshBasicMaterial({ color: 0xffd23f });
+  for (let i = 0; i < 3; i++) { const o = new THREE.Mesh(new THREE.OctahedronGeometry(0.05), sm); o.userData.a = i * 2.094; stars.add(o); }
+  stars.position.y = 0.72; g.add(stars);
+  g.userData.stars = stars;
+  const root = new THREE.Group(); root.add(g); root.userData.inner = g; root.userData.mats = mats;
   return root;
 }
 const hero = makeHero();
@@ -77,6 +90,12 @@ const hero = makeHero();
 const ghost = makeHero();
 const ghostMat = new THREE.MeshBasicMaterial({ color: 0x3b2a1a, transparent: true, opacity: 0.45, depthFunc: THREE.GreaterDepth, depthWrite: false });
 ghost.traverse((o) => { if (o.isMesh) { o.material = ghostMat; o.renderOrder = 10; } });
+// みずしぶき（湖に落ちた時）
+const splash = new THREE.Group(); splash.visible = false;
+const splashRing = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.45, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }));
+splash.add(splashRing);
+const drops = [];
+for (let i = 0; i < 12; i++) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 4), new THREE.MeshBasicMaterial({ color: 0xd8f3ff })); splash.add(d); drops.push(d); }
 const blob = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
 blob.rotation.x = -Math.PI / 2;
 
@@ -103,6 +122,7 @@ let C = null; // 現在のコース状態
 function disposeCourse() {
   if (!C) return;
   scene.remove(C.group);
+  if (C.scenery) C.scenery.dispose();
   C.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
   C = null;
 }
@@ -200,8 +220,9 @@ function buildCourse(def) {
   }
   st.center = new THREE.Vector3((W - 1) / 2, 1, (H - 1) / 2);
   st.size = Math.max(W, H);
+  st.scenery = buildScenery(scene, def.theme, st.center, st.size, models, +def.id.slice(1) || 1);
   C = st;
-  group.add(hero, blob, ghost);
+  group.add(hero, blob, ghost, splash);
   return st;
 }
 
@@ -217,7 +238,8 @@ function sample(px, pz) {
   }
   return h;
 }
-const P = { x: 0, y: 0, z: 0, vy: 0, face: 0, lift: null, walk: 0, grounded: true, safe: null, inv: 0, safeT: 0 };
+let splashT = 0, shake = 0;
+const P = { hurt: 0, hurtT: 0, kx: 0, kz: 0, drown: 0, x: 0, y: 0, z: 0, vy: 0, face: 0, lift: null, walk: 0, grounded: true, safe: null, inv: 0, safeT: 0 };
 function groundAt(x, z, y) {
   let g = -Infinity, lift = null;
   for (const [dx, dz] of COR) {
@@ -233,7 +255,7 @@ const canStand = (x, z, y) => COR.every(([dx, dz]) => sample(x + dx, z + dz) <= 
 
 function respawn(toStart = false) {
   const s = (!toStart && P.safe) ? P.safe : C.start;
-  P.x = s.x; P.z = s.z; P.y = s.y; P.vy = 0; P.lift = null; P.inv = 1.2;
+  P.x = s.x; P.z = s.z; P.y = s.y; P.vy = 0; P.lift = null; P.inv = 1.5; P.hurt = 0; P.drown = 0; splash.visible = false;
 }
 
 // ---------- 入力 ----------
@@ -375,22 +397,42 @@ function update(dt) {
     const k = e.len ? e.p / e.len : 0;
     e.x = e.a[0] + (e.b[0] - e.a[0]) * k; e.z = e.a[1] + (e.b[1] - e.a[1]) * k;
     e.o.position.set(e.x, e.y, e.z); e.o.rotation.y += dt * 2;
-    if (P.inv <= 0 && Math.hypot(P.x - e.x, P.z - e.z) < 0.6 && Math.abs(P.y - e.y) < 0.8) { hit(); }
+    if (P.inv <= 0 && Math.hypot(P.x - e.x, P.z - e.z) < 0.6 && Math.abs(P.y - e.y) < 0.8) { hit(e); }
   }
   if (P.lift) { P.x += P.lift.dx; P.z += P.lift.dz; }
 
+  // 湖に落ちた間は、しぶきの演出だけ進めて、おわったら復帰
+  if (P.drown > 0) {
+    P.drown -= dt; splashT += dt;
+    splashRing.scale.setScalar(1 + splashT * 6); splashRing.material.opacity = Math.max(0, 0.9 - splashT * 1.4);
+    for (const d of drops) { const v = d.userData.v; v.y -= 9 * dt; d.position.addScaledVector(v, dt); if (d.position.y < 0.02) d.position.y = -9; }
+    if (P.drown <= 0) { splash.visible = false; respawn(); }
+    return;
+  }
+  // ダメージ中：のけぞって（ノックバック）、星が回る。おわったらさっきの場所へ
+  let [mx, mz] = moveInput();
+  const hurting = P.hurt > 0;
+  if (hurting) {
+    P.hurt -= dt; P.hurtT += dt;
+    const dec = Math.max(0, 1 - dt * 5); P.kx *= dec; P.kz *= dec;
+    mx = P.kx / SPEED; mz = P.kz / SPEED;
+    if (P.hurt <= 0) { respawn(); toast('もういちど！'); }
+  }
+
   // 移動（壁ずり）
-  const [mx, mz] = moveInput();
   if (mx || mz) {
     const sp = SPEED * dt;
     const nx = P.x + mx * sp, nz = P.z + mz * sp;
-    if (canStand(nx, nz, P.y)) { P.x = nx; P.z = nz; }
-    else if (canStand(nx, P.z, P.y)) P.x = nx;
-    else if (canStand(P.x, nz, P.y)) P.z = nz;
-    const target = Math.atan2(mx, mz);
-    let d = target - P.face; d = Math.atan2(Math.sin(d), Math.cos(d));
-    P.face += d * Math.min(1, dt * 14);
-    P.walk += dt * 11;
+    const ok = (x, z) => canStand(x, z, P.y) && (!hurting || groundAt(x, z, P.y).g !== -Infinity); // のけぞりで落ちない
+    if (ok(nx, nz)) { P.x = nx; P.z = nz; }
+    else if (ok(nx, P.z)) P.x = nx;
+    else if (ok(P.x, nz)) P.z = nz;
+    if (!hurting) {
+      const target = Math.atan2(mx, mz);
+      let d = target - P.face; d = Math.atan2(Math.sin(d), Math.cos(d));
+      P.face += d * Math.min(1, dt * 14);
+      P.walk += dt * 11;
+    }
   } else P.walk = 0;
 
   // 重力・段差
@@ -407,7 +449,7 @@ function update(dt) {
     P.safeT += dt;
     if (P.safeT > 0.4) P.safe = { x: P.x, y: g, z: P.z };
   } else P.safeT = 0;
-  if (P.y < g - 3 || P.y < -6) { beep(300, 0.3, 'sawtooth', 0.08, 120); toast('おっと！ さっきの場所にもどるよ'); respawn(); }
+  if ((g === -Infinity && P.y < 0.05) || P.y < -6) drown();
 
   // アイテム
   for (const t of C.things) {
@@ -440,7 +482,19 @@ function update(dt) {
     if (!C.done && Math.hypot(P.x - G.x, P.z - G.z) < 0.6 && Math.abs(P.y - G.y) < 0.8) clearCourse();
   }
 }
-function hit() { beep(220, 0.35, 'sawtooth', 0.1, 90); toast('いたっ！ さっきの場所にもどるよ'); respawn(); }
+function hit(e) {
+  let dx = P.x - e.x, dz = P.z - e.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+  P.hurt = 0.9; P.hurtT = 0; P.inv = 3; P.kx = dx * 6; P.kz = dz * 6;
+  P.face = Math.atan2(-dx, -dz);
+  shake = 0.35; beep(220, 0.35, 'sawtooth', 0.1, 90); toast('いたっ！');
+  const h = $('hurt'); h.classList.remove('on'); void h.offsetWidth; h.classList.add('on');
+}
+function drown() {
+  P.drown = 0.9; splashT = 0; splash.position.set(P.x, 0.04, P.z); splash.visible = true;
+  splashRing.scale.setScalar(1); splashRing.material.opacity = 0.9;
+  for (const d of drops) { d.position.set(0, 0.05, 0); d.userData.v = new THREE.Vector3((Math.random() - 0.5) * 2.4, 2.5 + Math.random() * 2.5, (Math.random() - 0.5) * 2.4); }
+  P.hurt = 0; P.lift = null; beep(420, 0.45, 'sawtooth', 0.08, 120); toast('ざぶん！ さっきの場所にもどるよ');
+}
 
 // ---------- 描画 ----------
 function resize() {
@@ -454,16 +508,27 @@ function render(dt) {
     cam.yaw += (cam.tyaw - cam.yaw) * Math.min(1, dt * 8);
     hero.position.set(P.x, P.y, P.z); hero.rotation.y = P.face;
     const inner = hero.userData.inner, f = inner.userData.feet;
+    const hurting = P.hurt > 0, t = P.hurtT;
+    // ダメージの演技：のけぞり＋ぴょんと弾かれ＋赤く点滅＋星。そのあと無敵のあいだはチカチカ
+    inner.rotation.x = hurting ? -0.7 * Math.sin(Math.PI * Math.min(1, t / 0.5)) : 0;
+    inner.rotation.z = hurting ? Math.sin(t * 38) * 0.25 * (1 - t) : 0;
+    const flash = hurting ? 0.55 + 0.45 * Math.sin(t * 50) : 0;
+    for (const m of hero.userData.mats) m.emissive.setRGB(flash, flash * 0.12, flash * 0.12);
+    const stars = inner.userData.stars; stars.visible = hurting;
+    if (hurting) { stars.rotation.y = t * 9; stars.children.forEach((s, i) => { const a = s.userData.a; s.position.set(Math.cos(a) * 0.16, Math.sin(t * 12 + a) * 0.03, Math.sin(a) * 0.16); }); }
+    const show = P.drown <= 0 && !(P.inv > 0 && !hurting && Math.floor(performance.now() / 70) % 2);
+    hero.visible = show; ghost.visible = show;
     f[0].position.z = 0.02 + Math.sin(P.walk) * 0.09; f[1].position.z = 0.02 - Math.sin(P.walk) * 0.09;
-    inner.position.y = Math.abs(Math.sin(P.walk)) * 0.03;
+    inner.position.y = Math.abs(Math.sin(P.walk)) * 0.03 + (hurting ? Math.sin(Math.PI * Math.min(1, t / 0.45)) * 0.3 : 0);
     blob.position.set(P.x, Math.max(0, groundAt(P.x, P.z, P.y).g) + 0.02, P.z);
-    blob.visible = P.y > -5;
+    blob.visible = P.y > 0.2 && P.drown <= 0;
     const fit = Math.min(C.size, 13) * 0.55 / Math.tan(THREE.MathUtils.degToRad(20)) / Math.min(1, camera.aspect) * cam.zoom;
     look.set(0, 0, 0).addScaledVector(C.center, C.size < 16 ? 0.4 : 0.08).addScaledVector(hero.position, C.size < 16 ? 0.6 : 0.92);
     look.y = hero.position.y + 0.4;
     ghost.position.copy(hero.position); ghost.rotation.y = hero.rotation.y; ghost.userData.inner.position.y = hero.userData.inner.position.y;
     const cp = Math.cos(cam.pitch);
     camera.position.set(look.x + Math.sin(cam.yaw) * cp * fit, look.y + Math.sin(cam.pitch) * fit, look.z + Math.cos(cam.yaw) * cp * fit);
+    if (shake > 0) { shake = Math.max(0, shake - dt); camera.position.x += (Math.random() - 0.5) * shake * 0.5; camera.position.y += (Math.random() - 0.5) * shake * 0.5; }
     camera.lookAt(look);
   }
   renderer.render(scene, camera);
@@ -472,6 +537,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (C && mode === 'play') update(dt);
+  if (C && C.scenery) C.scenery.update(dt, now / 1000);
   render(dt);
   requestAnimationFrame(frame);
 }

@@ -33,6 +33,9 @@ button:disabled{background:#bbb;box-shadow:0 4px 0 #888}
 #hint.on{display:block}
 #toast{position:fixed;left:50%;top:22%;transform:translateX(-50%);background:rgba(255,255,255,.92);border-radius:999px;padding:8px 20px;font-size:20px;opacity:0;transition:opacity .3s;pointer-events:none}
 #toast.on{opacity:1}
+#hurt{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(255,60,60,0) 45%,rgba(255,40,40,.6) 100%)}
+#hurt.on{animation:hurt .7s ease-out}
+@keyframes hurt{0%{opacity:1}100%{opacity:0}}
 #fade{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
 </style>
 <script type="importmap">
@@ -46,6 +49,7 @@ button:disabled{background:#bbb;box-shadow:0 4px 0 #888}
 <div id="stick"><i></i></div>
 <div id="hint" class="on"></div>
 <div id="toast"></div>
+<div id="hurt"></div>
 <div id="fade"></div>
 <div class="ov on" id="ovLoad"><p>よみこみ中…</p></div>
 <div class="ov" id="ovTitle"><h1>てくてく箱庭</h1><p class="sub">ジャンプできない どんぐり隊員の おさんぽ冒険</p><button id="bStart">はじめる</button></div>
