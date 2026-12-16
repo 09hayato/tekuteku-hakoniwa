@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // 版（更新のたびに上げる）。index.html が毎回あたらしい ?v= をつけて読みこむので、ブラウザの古いキャッシュが残らない
-const VERSION = '20261216l';
+const VERSION = '20261216m';
 const V = new URL(import.meta.url).search;
 const { COURSES } = await import('./courses.js' + V);
 const { buildScenery, buildCliffs } = await import('./scenery.js' + V);
@@ -206,7 +206,7 @@ function buildCourse(def) {
   for (const r of def.ramps || []) { const [dx, dz] = DIRS[r.d]; cells[r.z * W + r.x].slope = { dx, dz, rise: (r.rise || 2) * 0.5, slide: !!r.slide }; }
   const cellAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H) ? null : cells[z * W + x];
   const topOf = (x, z) => { const c = cellAt(x, z); return c ? c.h : -Infinity; };
-  const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, hasKey: false, btnOn: false, done: false,
+  const st = { def, W, H, group, cells, cellAt, topOf, gems: 0, gemTotal: 0, keys: {}, locks: [], btnOn: false, done: false,
     time: 0, conv: new Map(), groups: {}, buttons: [], gates: [], things: [], bridges: [], pillars: [], warps: [], ladders: [], crumbles: [], lifts: [], enemies: [], lock: null, goal: null, start: null };
 
   // 設置物をまとめて InstancedMesh にする（描画呼び出しを最小に）
@@ -282,11 +282,11 @@ function buildCourse(def) {
       const o = add('jewel', 1.6); o.position.set(it.x, y + 0.35, it.z);
       st.things.push({ kind: 'gem', o, x: it.x, z: it.z, y, taken: false }); st.gemTotal++;
     } else if (it.t === 'K') {
-      const o = add('key', 1.8); o.position.set(it.x, y + 0.4, it.z);
-      st.things.push({ kind: 'key', o, x: it.x, z: it.z, y, taken: false });
+      const o = add('key', 1.8); o.position.set(it.x, y + 0.4, it.z); if (it.kc) tint(o, it.kc); // kc=カギの色（同じ色のカギ穴だけ開く）
+      st.things.push({ kind: 'key', kc: it.kc || '', o, x: it.x, z: it.z, y, taken: false });
     } else if (it.t === 'L') {
-      const o = add('lock', 2.4); o.position.set(it.x, y, it.z);
-      cellAt(it.x, it.z).blocked = true; st.lock = { o, x: it.x, z: it.z, y, open: 0 };
+      const o = add('lock', 2.4); o.position.set(it.x, y, it.z); if (it.kc) tint(o, it.kc);
+      cellAt(it.x, it.z).blocked = true; st.locks.push({ o, kc: it.kc || '', x: it.x, z: it.z, y, open: 0 });
     } else if (it.t === 'B') { // スイッチ：g=色グループ、tog=踏むたびに切りかえ（ないものは1回だけ）
       const o = tint(add('button-round', 1.4), it.g || 'a'); o.position.set(it.x, y, it.z);
       st.buttons.push({ o, x: it.x, z: it.z, y, g: it.g || 'a', tog: !!it.tog, onIt: false, used: false });
@@ -489,7 +489,7 @@ let mode = 'load'; // load/title/select/play/pause/clear
 let courseIdx = 0;
 function toast(t, ms = 1600) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
 function hudUpdate() {
-  $('hudL').textContent = `◆ ${C.gems}/${C.gemTotal}` + (C.hasKey ? '  🔑' : '');
+  $('hudL').textContent = `◆ ${C.gems}/${C.gemTotal}` + Object.entries(C.keys).filter(([, n]) => n > 0).map(([k, n]) => '  🔑' + (GROUP_NAME[k] || '') + (n > 1 ? '×' + n : '')).join('');
 }
 function hint(t) { $('hint').textContent = t; }
 function show(id) { for (const o of document.querySelectorAll('.ov')) o.classList.toggle('on', o.id === id); $('hud').classList.toggle('on', id === null); $('hint').classList.toggle('on', id === null); }
@@ -674,14 +674,16 @@ function update(dt) {
     if (Math.hypot(P.x - t.x, P.z - t.z) < 0.5 && Math.abs(P.y - t.y) < 0.8) {
       t.taken = true;
       if (t.kind === 'gem') { C.gems++; beep(1000, 0.15, 'triangle', 0.12, 1500); toast('ジェムをゲット！'); }
-      else { C.hasKey = true; beep(800, 0.2, 'square', 0.08, 1200); toast('カギをひろった！'); }
+      else { C.keys[t.kc] = (C.keys[t.kc] || 0) + 1; beep(800, 0.2, 'square', 0.08, 1200); toast((GROUP_NAME[t.kc] ? GROUP_NAME[t.kc] + 'の' : '') + 'カギをひろった！'); }
       hudUpdate();
     }
   }
-  if (C.lock && C.lock.open === 0 && C.hasKey && Math.hypot(P.x - C.lock.x, P.z - C.lock.z) < 1.0 && Math.abs(P.y - C.lock.y) < 0.6) {
-    C.lock.open = 1; C.cellAt(C.lock.x, C.lock.z).blocked = false; beep(500, 0.3, 'square', 0.08, 900); toast('とびらがあいた！'); C.hasKey = false; hudUpdate();
+  for (const lk of C.locks) {
+    if (lk.open === 0 && C.keys[lk.kc] > 0 && Math.hypot(P.x - lk.x, P.z - lk.z) < 1.0 && Math.abs(P.y - lk.y) < 0.6) {
+      lk.open = 1; C.cellAt(lk.x, lk.z).blocked = false; beep(500, 0.3, 'square', 0.08, 900); toast('とびらがあいた！'); C.keys[lk.kc]--; hudUpdate();
+    }
+    if (lk.open) { lk.o.scale.multiplyScalar(0.85); if (lk.o.scale.x < 0.02) lk.o.visible = false; }
   }
-  if (C.lock && C.lock.open) { C.lock.o.scale.multiplyScalar(0.85); if (C.lock.o.scale.x < 0.02) C.lock.o.visible = false; }
   // スイッチ・色の扉・橋
   for (const b of C.buttons) {
     const d = Math.hypot(P.x - b.x, P.z - b.z), inside = d < 0.5 && Math.abs(P.y - b.y) < 0.6;

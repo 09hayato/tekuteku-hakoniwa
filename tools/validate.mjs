@@ -13,7 +13,7 @@ for (const c of COURSES) {
   const groups = [...new Set(c.items.filter((i) => 'BrRxXP'.includes(i.t) || ((i.t === 'W' || i.t === 'H') && i.g)).map((i) => i.g || 'a'))];
   const bit = (g) => 1 << groups.indexOf(g);
   const cellItem = new Map(); for (const i of c.items) if ('BrRxXLKPW'.includes(i.t)) cellItem.set(i.x + ',' + i.z, i);
-  const lock = at('L')[0];
+  const keysI = at('K'), locks = at('L'); // 色つきのカギ（kc）: 同じ色のカギ穴だけ開く。kc なしは金のカギ
   const overs = new Map(); for (const o of c.over || []) { const k = o.x + ',' + o.z; if (!overs.has(k)) overs.set(k, []); overs.get(k).push(o); }
   const itemLv = (i) => i.l ?? lvl(i.x, i.z);
   const DIR = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
@@ -41,7 +41,7 @@ for (const c of COURSES) {
     if (liftLv.has(k)) return liftLv.get(k);
     if (it) {
       const on = !!(st.m & bit(it.g || 'a'));
-      if (it.t === 'L' && !st.d) return [];
+      if (it.t === 'L' && !(st.d & (1 << locks.indexOf(it)))) return [];
       if (it.t === 'r' && !on) return []; if (it.t === 'R' && on) return [];
       if (it.t === 'x' && !on) return []; if (it.t === 'X' && on) return [];
       if (it.t === 'P') return [lvl(x, z) + (on !== !!it.inv ? (it.up || 2) : 0)];
@@ -50,14 +50,18 @@ for (const c of COURSES) {
     const rp = ramps.get(k); return rp ? [l, l + rp.rise] : [l];
   };
   const enter = (x, z, st, nl) => { // マスに入った時の変化（アイテムと同じ高さの時だけ）
-    let { m, k, d } = st; let it = cellItem.get(x + ',' + z);
+    let { m, k, d, u } = st; let it = cellItem.get(x + ',' + z);
     if (it && 'BK'.includes(it.t) && nl !== itemLv(it)) it = null;
     if (it && it.t === 'B') { if (it.tog) m ^= bit(it.g || 'a'); else m |= bit(it.g || 'a'); }
-    if (it && it.t === 'K') k = 1;
-    if (lock && k && !d && Math.abs(lock.x - x) + Math.abs(lock.z - z) === 1 && nl === itemLv(lock)) { d = 1; k = 0; }
-    return { m, k, d };
+    if (it && it.t === 'K') { const b = 1 << keysI.indexOf(it); if (!((k | u) & b)) k |= b; }
+    locks.forEach((lk, li) => {
+      if (d & (1 << li) || Math.abs(lk.x - x) + Math.abs(lk.z - z) !== 1 || nl !== itemLv(lk)) return;
+      const ki = keysI.findIndex((kk, i) => (k & (1 << i)) && (kk.kc || '') === (lk.kc || ''));
+      if (ki >= 0) { d |= 1 << li; k &= ~(1 << ki); u |= 1 << ki; }
+    });
+    return { m, k, d, u };
   };
-  const key = (x, z, l, st) => `${x},${z},${l},${st.m},${st.k},${st.d}`;
+  const key = (x, z, l, st) => `${x},${z},${l},${st.m},${st.k},${st.d},${st.u}`;
   // 1歩で行ける状態の一覧: [x, z, 高さ, 状態, スイッチを踏んだか]
   // 1歩ぶんの移動：(x,z,l) から (dx,dz) へ。結果は [x, z, 高さ, 状態, スイッチを踏んだか] の配列
   const step = (x, z, l, st, dx, dz, depth = 0) => {
@@ -100,7 +104,7 @@ for (const c of COURSES) {
     return seen;
   };
   const S = at('S')[0], G = at('G')[0];
-  const st0 = { m: 0, k: 0, d: 0 };
+  const st0 = { m: 0, k: 0, d: 0, u: 0 };
   const all = flood([S.x, S.z, lvl(S.x, S.z), st0]);
   const reach = (p) => { let best = null; for (const [k, v] of all) { const [x, z, l] = k.split(',').map(Number); if (x === p.x && z === p.z && l === itemLv(p) && (!best || v.n < best.n)) best = v; } return best; };
   const rep = [];
@@ -116,7 +120,7 @@ for (const c of COURSES) {
   const goalKeys = new Set([...all.keys()].filter((k) => { const [x, z] = k.split(',').map(Number); return x === G.x && z === G.z; }));
   const rev = new Map(); // 状態 -> 前の状態たち
   for (const k of all.keys()) {
-    const [x, z, l, m, kk, d] = k.split(',').map(Number); const st = { m, k: kk, d };
+    const [x, z, l, m, kk, d, u] = k.split(',').map(Number); const st = { m, k: kk, d, u };
     const nexts = moves(x, z, l, st).map(([nx, nz, nl, ns]) => key(nx, nz, nl, ns));
     for (const n of nexts) { if (!rev.has(n)) rev.set(n, []); rev.get(n).push(k); }
   }
