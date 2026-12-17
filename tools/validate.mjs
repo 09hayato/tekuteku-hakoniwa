@@ -82,6 +82,7 @@ for (const c of COURSES) {
     if (sp.some((o) => o.bot <= l + 1 && o.top >= l + 2)) return out; // 空中の足場に体がぶつかる
     let cand = [...levelsOf(nx, nz, st), ...sp.map((o) => o.top)].filter((v) => v - l <= 1)
       .filter((v) => !sp.some((o) => o.top > v && o.bot < v + 2)); // 天井が低すぎる所には立てない
+    cand = cand.filter((v) => !sp.some((o) => o.top <= l + 1 && v < o.bot)); // 上の足場から下へはすりぬけない
     const rp = ramps.get(nx + ',' + nz);
     if (rp && rp.d[0] === dx && rp.d[1] === dz) cand = rp.slide ? [] : cand.filter((v) => v === lvl(nx, nz)); // 坂を下から（すべり台はのぼれない）
     else if (rp && rp.d[0] === -dx && rp.d[1] === -dz) cand = cand.filter((v) => v === lvl(nx, nz) + rp.rise); // 坂を上から
